@@ -56,3 +56,13 @@ lib/
 `test/protocol/frame_test.dart` 把协议文档里的全部示例帧当作测试向量，文档改示例时要同步改这里。
 
 还没接到 `DeviceService` 上：透传 UUID、设备识别方式等要等硬件方回复（协议文档第 9 节）。
+
+## 后端（server/）
+
+账号登录和售后聊天的后端在 `server/`：Python 3.12+、FastAPI、PostgreSQL 16。启动、迁移、测试见 [server/README.md](server/README.md)，最快的方式：
+
+```sh
+cd server && docker compose up --build   # http://localhost:8000/healthz
+```
+
+CI（`.github/workflows/`）：`flutter.yml` 跑 `flutter analyze`、`flutter test` 和 Android debug 构建；`server.yml` 跑 `ruff check` 和 `pytest`（带 Postgres 服务）。

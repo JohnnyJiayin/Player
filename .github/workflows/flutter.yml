@@ -1,0 +1,36 @@
+name: Flutter
+
+on:
+  push:
+    branches: [main, sprint-1]
+  pull_request:
+
+jobs:
+  analyze-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.1
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      # 现有 17 条 info 是 material.dart 弃用提示（本 Sprint 不处理），warning / error 仍然会失败。
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.1
+          channel: stable
+          cache: true
+      - run: flutter build apk --debug
