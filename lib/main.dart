@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'app.dart';
 import 'services/api/api_auth_service.dart';
+import 'services/api/api_chat_service.dart';
 import 'services/api/api_client.dart';
 import 'services/api/apple_credential_provider.dart';
 import 'services/api/token_store.dart';
@@ -14,7 +15,7 @@ import 'services/shared_prefs_device_history_store.dart';
 import 'theme/app_theme.dart';
 
 /// 后端地址，例如 `flutter run --dart-define=API_BASE_URL=http://10.0.2.2:8000`。
-/// 不传时登录用 Mock，App 不连后端也能完整跑起来。聊天在 WP5 接后端，现在仍是 Mock。
+/// 不传时登录和聊天都用 Mock，App 不连后端也能完整跑起来。
 const apiBaseUrl = String.fromEnvironment('API_BASE_URL');
 
 /// 组合根：唯一知道具体实现的地方。
@@ -35,7 +36,8 @@ void main() {
       createAuthService: () => api == null
           ? MockAuthService()
           : ApiAuthService(api, SignInWithAppleProvider()),
-      createChatService: (_) => MockChatService(),
+      createChatService: (auth) =>
+          api == null ? MockChatService() : ApiChatService(api, auth),
       createSystemSettings: AppSettingsSystemSettings.new,
     ),
   );

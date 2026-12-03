@@ -30,6 +30,18 @@ class ChatViewModel extends ChangeNotifier {
 
   bool get hasUnread => _unreadCount > 0;
 
+  /// 还有更早的消息（滑到顶部时加载）。
+  bool get hasMoreHistory => _service.hasMoreHistory;
+
+  /// 正在加载更早的消息（顶部显示加载指示）。
+  bool get isLoadingHistory => _service.isLoadingHistory;
+
+  /// 滑到顶部时调用：加载更早的一页。没有更多或正在加载时什么也不做。
+  Future<void> loadOlder() async {
+    if (!_service.hasMoreHistory || _service.isLoadingHistory) return;
+    await _service.loadOlder();
+  }
+
   /// 进入聊天页：清空未读；在页面内收到的新消息直接算已读。
   void enterChat() {
     _isViewing = true;
