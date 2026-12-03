@@ -13,7 +13,7 @@ class GainKnobStyle {
     this.bodyBase = AppColors.gold,
     this.bodyShade = AppColors.goldDark,
     this.knurl = AppColors.goldDark,
-    this.indicator = AppColors.divider,
+    this.indicator = AppColors.knobLabelActive,
     this.brushLight = AppColors.metalHighlight,
     this.brushDark = AppColors.metalGroove,
     this.sheen = AppColors.metalHighlight,
@@ -21,6 +21,7 @@ class GainKnobStyle {
     this.plinthEdge = AppColors.divider,
     this.gap = AppColors.background,
     this.activeLabel = AppColors.knobLabelActive,
+    this.activeText = AppColors.goldLight,
     this.inactiveLabel = AppColors.knobLabelInactive,
     this.track = AppColors.divider,
     this.disabled = AppColors.disabled,
@@ -35,7 +36,7 @@ class GainKnobStyle {
   /// 侧边滚花刻纹。
   final Color knurl;
 
-  /// 顶面指示线。
+  /// 顶面指示线（禁用时改用 [track] 的颜色）。
   final Color indicator;
 
   /// 同心圆拉丝纹理的亮纹 / 暗纹（绘制时只用 4%–8% 透明度）。
@@ -50,8 +51,9 @@ class GainKnobStyle {
   final Color plinthEdge;
   final Color gap;
 
-  /// 当前档位的标签和指示灯 / 其他档位标签。
+  /// 当前档位的指示灯 / 当前档位的文字 / 其他档位的文字和圆点。
   final Color activeLabel;
+  final Color activeText;
   final Color inactiveLabel;
 
   /// 档位刻度弧。
@@ -357,7 +359,7 @@ class _GainKnobState extends State<GainKnob>
     final color = !widget.enabled
         ? style.disabled
         : isSelected
-            ? style.activeLabel
+            ? style.activeText
             : style.inactiveLabel;
 
     return Positioned(
@@ -376,15 +378,6 @@ class _GainKnobState extends State<GainKnob>
               fontSize: isSelected ? fontSize * 1.12 : fontSize,
               fontWeight: isSelected ? FontWeight.w700 : FontWeight.w400,
               letterSpacing: 1.2,
-              // 当前档位带一圈柔和的金色光晕，切换时一眼能看出来
-              shadows: isSelected && widget.enabled
-                  ? [
-                      Shadow(
-                        color: style.activeLabel.withValues(alpha: 0.55),
-                        blurRadius: 10,
-                      ),
-                    ]
-                  : const [],
             ),
             child: ExcludeSemantics(child: Text(widget.labels[index])),
           ),
@@ -754,7 +747,7 @@ class _KnobPainter extends CustomPainter {
       _polar(c, angle, from),
       _polar(c, angle, to),
       Paint()
-        ..color = style.indicator
+        ..color = enabled ? style.indicator : style.track
         ..strokeWidth = width
         ..strokeCap = StrokeCap.round,
     );
