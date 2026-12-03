@@ -7,9 +7,12 @@ import 'package:bt_remote/widgets/radio_dial_volume.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'connect_device_guide_test.dart' show FakeSystemSettings;
+
 Widget _app() => BtRemoteApp(
       createDeviceService: MockDeviceService.new,
       createChatService: () => MockChatService(failureRate: 0),
+      createSystemSettings: FakeSystemSettings.new,
     );
 
 void main() {

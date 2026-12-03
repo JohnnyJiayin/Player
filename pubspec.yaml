@@ -8,6 +8,7 @@ environment:
   sdk: ^3.9.0
 
 dependencies:
+  app_settings: ^9.1.0
   flutter:
     sdk: flutter
   # SDK 自带的本地化包，用于中文的系统文案（复制/粘贴菜单等），不是第三方库。
@@ -15,6 +16,7 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   provider: ^6.1.2
+  shared_preferences: ^2.5.6
 
 dev_dependencies:
   flutter_test:

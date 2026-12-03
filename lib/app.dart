@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import 'services/chat_service.dart';
 import 'services/device_service.dart';
+import 'services/system_settings.dart';
 import 'theme/app_theme.dart';
 import 'viewmodels/chat_view_model.dart';
 import 'viewmodels/device_view_model.dart';
@@ -16,10 +17,12 @@ class BtRemoteApp extends StatelessWidget {
     super.key,
     required this.createDeviceService,
     required this.createChatService,
+    required this.createSystemSettings,
   });
 
   final DeviceService Function() createDeviceService;
   final ChatService Function() createChatService;
+  final SystemSettings Function() createSystemSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -33,6 +36,7 @@ class BtRemoteApp extends StatelessWidget {
           create: (_) => createChatService(),
           dispose: (_, s) => s.dispose(),
         ),
+        Provider<SystemSettings>(create: (_) => createSystemSettings()),
         ChangeNotifierProvider<DeviceViewModel>(
           create: (c) => DeviceViewModel(c.read<DeviceService>()),
         ),

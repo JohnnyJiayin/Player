@@ -60,3 +60,18 @@ TEST_DATABASE_URL=postgresql+asyncpg://player:player@localhost:55432/player_test
 - 代理要转发 WebSocket 升级请求（`/api/v1/ws`），读超时大于 60 秒
 - 容器里 uvicorn 带 `--proxy-headers`；按 IP 限流依赖真实客户端 IP，要把代理地址加进 `FORWARDED_ALLOW_IPS`
 - 部署位置还没定（#3 Q15），目前只提供 `Dockerfile` 和 `docker-compose.yml`
+
+## 管理员账号
+
+管理员不能自己注册，用命令行创建（同一手机号再执行一次不会重复创建）：
+
+```sh
+python -m app.cli create-admin --phone 13800000000 --name 客服
+docker compose exec api python -m app.cli create-admin --phone 13800000000 --name 客服   # 用 Docker 时
+```
+
+创建后用这个手机号走短信验证码登录即可。已经注册成普通用户的手机号不能直接改成管理员。
+
+## 短信验证码（开发环境）
+
+短信服务商还没定（#3），现在只有 `SMS_PROVIDER=console`：验证码不发短信，打在 API 日志里（`docker compose logs -f api` 里找“验证码”）。`ENV=production` 时不允许 console，配置校验直接报错。
