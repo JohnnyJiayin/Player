@@ -6,10 +6,26 @@ import 'chat_service.dart';
 
 /// 预置几条历史消息；发送 1 秒后模拟客服自动回复。
 /// 每次发送有 [failureRate] 的概率失败，用来演示"失败重发"。
+/// 另有 [olderMessageCount] 条更早的消息，滑到顶部时每次加载 [pageSize] 条。
 class MockChatService implements ChatService {
-  MockChatService({Random? random, this.failureRate = 0.2})
-      : _random = random ?? Random() {
+  MockChatService({
+    Random? random,
+    this.failureRate = 0.2,
+    this.olderMessageCount = 40,
+    this.pageSize = 15,
+    this.historyLatency = const Duration(milliseconds: 500),
+  }) : _random = random ?? Random() {
     final now = DateTime.now();
+    final oldest = now.subtract(const Duration(days: 3));
+    for (var i = 0; i < olderMessageCount; i++) {
+      final fromMe = i.isOdd;
+      _older.add(ChatMessage(
+        id: 'old$i',
+        text: fromMe ? '历史消息 ${i + 1}：请问播放器怎么升级固件？' : '历史消息 ${i + 1}：您好，请在设置里检查更新。',
+        isFromMe: fromMe,
+        timestamp: oldest.add(Duration(minutes: i)),
+      ));
+    }
     _messages.addAll([
       ChatMessage(
         id: 'h1',
@@ -43,6 +59,14 @@ class MockChatService implements ChatService {
   /// 每次发送失败的概率（0–1）。
   final double failureRate;
 
+  final int olderMessageCount;
+  final int pageSize;
+  final Duration historyLatency;
+
+  /// 还没加载出来的更早消息，按时间从旧到新。
+  final List<ChatMessage> _older = [];
+  bool _loadingHistory = false;
+
   static const _sendLatency = Duration(milliseconds: 600);
   static const _replyDelay = Duration(seconds: 1);
 
@@ -74,6 +98,29 @@ class MockChatService implements ChatService {
 
   @override
   Stream<int> get unreadCountStream => _unreadController.stream;
+
+  @override
+  bool get hasMoreHistory => _older.isNotEmpty;
+
+  @override
+  bool get isLoadingHistory => _loadingHistory;
+
+  @override
+  Future<void> loadOlder() async {
+    if (_loadingHistory || _older.isEmpty || _disposed) return;
+    _loadingHistory = true;
+    _emitMessages();
+    final done = Completer<void>();
+    _schedule(historyLatency, () {
+      final start = max(0, _older.length - pageSize);
+      _messages.insertAll(0, _older.sublist(start));
+      _older.removeRange(start, _older.length);
+      _loadingHistory = false;
+      _emitMessages();
+      done.complete();
+    });
+    return done.future;
+  }
 
   @override
   Future<void> sendMessage(String text) async {
