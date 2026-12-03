@@ -1,8 +1,12 @@
 """接口数据结构（Sprint 1 计划 6.2）。"""
 
+import uuid
+from datetime import datetime
+
 from pydantic import BaseModel, Field
 
 from app.models.account import User
+from app.models.chat import Message
 from app.services.accounts import mask_phone
 from app.services.tokens import IssuedTokens
 
@@ -56,3 +60,48 @@ class AppleLoginIn(BaseModel):
 
 class RefreshIn(BaseModel):
     refresh_token: str = Field(max_length=256)
+
+
+class ConversationOut(BaseModel):
+    id: str
+    user_id: str
+    unread_count: int
+    last_message_at: datetime | None
+
+
+class MessageOut(BaseModel):
+    id: str  # bigserial 用字符串传，避免 JS 精度问题
+    conversation_id: str
+    sender_id: str
+    sender_role: str
+    client_msg_id: str
+    type: str
+    text: str
+    created_at: datetime
+
+    @classmethod
+    def of(cls, m: Message) -> "MessageOut":
+        return cls(
+            id=str(m.id),
+            conversation_id=str(m.conversation_id),
+            sender_id=str(m.sender_id),
+            sender_role=m.sender_role,
+            client_msg_id=str(m.client_msg_id),
+            type=m.type,
+            text=m.text,
+            created_at=m.created_at,
+        )
+
+
+class MessagePage(BaseModel):
+    messages: list[MessageOut]
+    has_more: bool
+
+
+class SendMessageIn(BaseModel):
+    client_msg_id: uuid.UUID
+    text: str = Field(max_length=10_000)
+
+
+class ReadIn(BaseModel):
+    last_read_message_id: int = Field(ge=0)

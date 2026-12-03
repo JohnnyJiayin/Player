@@ -9,7 +9,8 @@ from fastapi import APIRouter, FastAPI
 from app.config import get_settings
 from app.db import dispose_engine
 from app.errors import install_error_handlers
-from app.routers import auth, health
+from app.routers import auth, chat, health, ws
+from app.services.hub import ConnectionHub
 
 API_PREFIX = "/api/v1"
 
@@ -24,12 +25,15 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 def create_app() -> FastAPI:
     logging.basicConfig(level=logging.INFO)
     app = FastAPI(title="Player API", version="0.1.0", lifespan=lifespan)
+    app.state.hub = ConnectionHub()
     install_error_handlers(app)
 
     app.include_router(health.router)
 
     api = APIRouter(prefix=API_PREFIX)
     api.include_router(auth.router)
+    api.include_router(chat.router)
+    api.include_router(ws.router)
     app.include_router(api)
     return app
 

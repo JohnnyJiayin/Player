@@ -75,3 +75,12 @@ docker compose exec api python -m app.cli create-admin --phone 13800000000 --nam
 ## 短信验证码（开发环境）
 
 短信服务商还没定（#3），现在只有 `SMS_PROVIDER=console`：验证码不发短信，打在 API 日志里（`docker compose logs -f api` 里找“验证码”）。`ENV=production` 时不允许 console，配置校验直接报错。
+
+## 接口
+
+接口约定以 [wiki: Sprint 1 第 6 节](https://github.com/JohnnyJiayin/Player/wiki/Sprint-1) 为准，前缀 `/api/v1`，开发时可以看 `http://localhost:8000/docs`。
+
+- 账号：`/auth/sms/send`、`/auth/sms/login`、`/auth/apple/login`、`/auth/refresh`、`/auth/logout`、`/me`
+- 聊天：`/conversations/mine`、`/conversations/{id}/messages`（GET 翻页、POST 发送）、`/conversations/{id}/read`
+- 实时推送：`/api/v1/ws?token=<访问令牌>`，推送 `message.created`、`unread.updated`；令牌无效时关闭码 4401；客户端每 25 秒发 `{"type":"ping"}`，60 秒没有任何消息服务端断开（关闭码 4408）
+- WebSocket 连接表在进程内存里，只支持单实例部署；要多实例时需要换成 Redis 等共享的发布订阅
