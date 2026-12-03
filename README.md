@@ -23,6 +23,7 @@ lib/
   app.dart                  Provider 注入 + MaterialApp（固定深色）
   models/                   Device、GainLevel、DeviceState、ChatMessage
   services/                 DeviceService / ChatService 抽象类 + Mock 实现
+  protocol/                 BLE 控制协议 v0.1 的 App 端实现（纯 Dart，不依赖 BLE 库）
   viewmodels/               DeviceViewModel、ChatViewModel（只依赖抽象类）
   views/                    控制主页、设备列表弹层、客服聊天页
   widgets/                  GainKnob（独立可复用）及其他控件
@@ -38,3 +39,20 @@ lib/
 ## 换成真实 BLE
 
 实现 `DeviceService`（例如基于 flutter_blue_plus），然后在 `main.dart` 里把 `MockDeviceService.new` 换掉，ViewModel 和 View 不用改。
+
+## 控制协议（protocol/）
+
+对应《播放器遥控 BLE 控制协议 v0.1（草案）》，章节号在代码注释里标出。
+
+| 文件 | 内容 |
+| --- | --- |
+| `protocol_constants.dart` | 帧头、指令码、状态码、型号、超时等常量 |
+| `crc8.dart` / `frame.dart` | CRC-8/SMBUS、帧编解码、字节流切帧（`FrameDecoder`） |
+| `messages.dart` | 各指令数据部分 ↔ `GainLevel` / `DeviceState` 等模型 |
+| `protocol_transport.dart` | 透传通道抽象：BLE 实现以后写 RX、听 TX Notify |
+| `protocol_client.dart` | 序号分配、按序号匹配应答、2 秒超时、03/04 自动重发、主动上报、第 8 节握手 |
+| `simulated_dsp.dart` | 按协议应答的模拟设备：每档各记一个音量；音量 0–100 原样回传，实际只到 96（2026-12-03 确认） |
+
+`test/protocol/frame_test.dart` 把协议文档里的全部示例帧当作测试向量，文档改示例时要同步改这里。
+
+还没接到 `DeviceService` 上：透传 UUID、设备识别方式等要等硬件方回复（协议文档第 9 节）。

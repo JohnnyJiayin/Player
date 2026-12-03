@@ -7,6 +7,9 @@ import 'device_service.dart';
 
 /// 内置 2 台在线设备、1 台离线设备。
 /// 每次 set 调用延迟 [responseDelay]（默认 100ms）后通过 Stream 推送新状态，模拟设备回传。
+///
+/// 和真实设备一致（2026-12-03 与硬件方确认）：每个增益档位各自记一个音量，
+/// 切档后音量变成该档上次的音量；音量 97–100 照常保存和回传。
 class MockDeviceService implements DeviceService {
   MockDeviceService({this.responseDelay = const Duration(milliseconds: 100)}) {
     _currentId = _devices.first.id;
@@ -43,6 +46,9 @@ class MockDeviceService implements DeviceService {
     'dev-02': const DeviceState(gain: GainLevel.high, volume: 65, isMuted: false),
     'dev-03': const DeviceState(gain: GainLevel.low, volume: 30, isMuted: true),
   };
+
+  /// 每台设备、每个档位记住的音量。没记过的档位沿用切档前的音量。
+  final Map<String, Map<GainLevel, int>> _gainVolumes = {};
 
   late String _currentId;
 
@@ -83,16 +89,22 @@ class MockDeviceService implements DeviceService {
   }
 
   @override
-  Future<void> setGain(GainLevel gain) =>
-      _updateState((s) => s.copyWith(gain: gain));
+  Future<void> setGain(GainLevel gain) => _updateState((id, s) {
+        final saved = _volumesOf(id);
+        saved[s.gain] = s.volume;
+        return s.copyWith(gain: gain, volume: saved[gain] ?? s.volume);
+      });
 
   @override
-  Future<void> setVolume(int volume) =>
-      _updateState((s) => s.copyWith(volume: volume.clamp(0, 100)));
+  Future<void> setVolume(int volume) => _updateState((id, s) {
+        final v = volume.clamp(0, 100);
+        _volumesOf(id)[s.gain] = v;
+        return s.copyWith(volume: v);
+      });
 
   @override
   Future<void> setMuted(bool muted) =>
-      _updateState((s) => s.copyWith(isMuted: muted));
+      _updateState((_, s) => s.copyWith(isMuted: muted));
 
   @override
   void dispose() {
@@ -106,6 +118,9 @@ class MockDeviceService implements DeviceService {
     _stateController.close();
   }
 
+  Map<GainLevel, int> _volumesOf(String id) =>
+      _gainVolumes.putIfAbsent(id, () => {});
+
   Device? _find(String id) {
     for (final d in _devices) {
       if (d.id == id) return d;
@@ -113,14 +128,16 @@ class MockDeviceService implements DeviceService {
     return null;
   }
 
-  Future<void> _updateState(DeviceState Function(DeviceState) change) {
+  /// [change] 拿到的是发起调用时的设备 id，不受延迟期间切换设备的影响。
+  Future<void> _updateState(
+      DeviceState Function(String id, DeviceState current) change) {
     final id = _currentId;
     final device = _find(id);
     if (device == null || !device.isOnline) {
       return Future.error(DeviceOfflineException(id));
     }
     return _afterDelay(() {
-      final next = change(_states[id] ?? const DeviceState.initial());
+      final next = change(id, _states[id] ?? const DeviceState.initial());
       _states[id] = next;
       // 回传期间如果已经切换了设备，就不推送给界面。
       if (id == _currentId) _stateController.add(next);
