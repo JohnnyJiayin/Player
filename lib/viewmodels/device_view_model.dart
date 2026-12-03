@@ -1,0 +1,215 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../models/device.dart';
+import '../models/device_state.dart';
+import '../models/gain_level.dart';
+import '../services/device_service.dart';
+
+/// 控制主页的状态。只依赖抽象的 [DeviceService]。
+///
+/// 界面上显示的增益、静音和音量数值，一律来自 Service 推送的 [state]。
+/// 唯一的例外是音量滑块的圆点：拖动时它必须跟着手指走，
+/// 所以拖动中和"等待设备回传最终值"的这段时间里，用 [sliderVolume] 显示手指位置。
+class DeviceViewModel extends ChangeNotifier {
+  DeviceViewModel(this._service)
+      : _devices = _service.devices,
+        _current = _service.currentDevice,
+        _state = _service.state {
+    _subscriptions.addAll([
+      _service.devicesStream.listen(_onDevices),
+      _service.currentDeviceStream.listen(_onCurrentDevice),
+      _service.stateStream.listen(_onState),
+    ]);
+  }
+
+  /// 拖动时 setVolume 的最小调用间隔。
+  static const volumeThrottle = Duration(milliseconds: 100);
+
+  /// 松手后等待设备回传的最长时间，超时后滑块回到 Service 的值。
+  static const _pendingVolumeTimeout = Duration(milliseconds: 800);
+
+  final DeviceService _service;
+  final List<StreamSubscription<Object?>> _subscriptions = [];
+
+  List<Device> _devices;
+  Device? _current;
+  DeviceState _state;
+
+  bool _isDraggingVolume = false;
+  int? _pendingVolume;
+  Timer? _pendingVolumeTimer;
+  Timer? _throttleTimer;
+  int? _queuedVolume;
+  int? _lastSentVolume;
+
+  /// 设备列表：在线在前，离线在后，组内保持原顺序。
+  List<Device> get devices {
+    final online = _devices.where((d) => d.isOnline);
+    final offline = _devices.where((d) => !d.isOnline);
+    return List.unmodifiable([...online, ...offline]);
+  }
+
+  Device? get currentDevice => _current;
+
+  bool get isOnline => _current?.isOnline ?? false;
+
+  DeviceState get state => _state;
+  GainLevel get gain => _state.gain;
+  bool get isMuted => _state.isMuted;
+
+  /// 设备回传的音量，用来显示数值。
+  int get volume => _state.volume;
+
+  /// 音量指针（滑块圆点 / 刻度窗指针）的位置。
+  int get sliderVolume => _pendingVolume ?? _state.volume;
+
+  /// 在线且未静音时才能调音量。
+  bool get canAdjustVolume => isOnline && !isMuted;
+
+  // ---------------------------------------------------------------- 设备
+
+  Future<void> selectDevice(String deviceId) async {
+    if (deviceId == _current?.id) return;
+    await _guard(_service.selectDevice(deviceId));
+  }
+
+  // ---------------------------------------------------------------- 增益 / 静音
+
+  void setGain(GainLevel gain) {
+    if (!isOnline) return;
+    _guard(_service.setGain(gain));
+  }
+
+  void setMuted(bool muted) {
+    if (!isOnline) return;
+    _guard(_service.setMuted(muted));
+  }
+
+  // ---------------------------------------------------------------- 音量
+
+  void onVolumeChangeStart(double value) {
+    if (!canAdjustVolume) return;
+    _isDraggingVolume = true;
+    _pendingVolumeTimer?.cancel();
+  }
+
+  /// 拖动中：圆点跟手，setVolume 节流，每 [volumeThrottle] 最多一次。
+  void onVolumeChanged(double value) {
+    if (!canAdjustVolume) return;
+    _isDraggingVolume = true;
+    final v = _toVolume(value);
+    if (v != _pendingVolume) {
+      _pendingVolume = v;
+      notifyListeners();
+    }
+    _throttledSetVolume(v);
+  }
+
+  /// 松手：取消节流中排队的值，再把最终值发一次。
+  void onVolumeChangeEnd(double value) {
+    if (!isOnline || !_isDraggingVolume) return;
+    _isDraggingVolume = false;
+    _cancelThrottle();
+    final v = _toVolume(value);
+    _commitVolume(v);
+  }
+
+  /// 发出最终值，并让滑块停在这个位置，直到设备回传或超时。
+  void _commitVolume(int v) {
+    _pendingVolume = v;
+    _sendVolume(v);
+    _pendingVolumeTimer?.cancel();
+    _pendingVolumeTimer = Timer(_pendingVolumeTimeout, () {
+      _pendingVolume = null;
+      notifyListeners();
+    });
+    notifyListeners();
+  }
+
+  void _throttledSetVolume(int v) {
+    if (_throttleTimer == null) {
+      if (v != _lastSentVolume) _sendVolume(v);
+      _throttleTimer = Timer(volumeThrottle, _onThrottleTick);
+    } else {
+      _queuedVolume = v;
+    }
+  }
+
+  void _onThrottleTick() {
+    _throttleTimer = null;
+    final queued = _queuedVolume;
+    _queuedVolume = null;
+    if (queued != null && queued != _lastSentVolume) {
+      _sendVolume(queued);
+      _throttleTimer = Timer(volumeThrottle, _onThrottleTick);
+    }
+  }
+
+  void _cancelThrottle() {
+    _throttleTimer?.cancel();
+    _throttleTimer = null;
+    _queuedVolume = null;
+  }
+
+  void _sendVolume(int v) {
+    _lastSentVolume = v;
+    _guard(_service.setVolume(v));
+  }
+
+  int _toVolume(double value) => value.round().clamp(0, 100);
+
+  void _resetVolumeInteraction() {
+    _cancelThrottle();
+    _pendingVolumeTimer?.cancel();
+    _pendingVolumeTimer = null;
+    _pendingVolume = null;
+    _lastSentVolume = null;
+    _isDraggingVolume = false;
+  }
+
+  // ---------------------------------------------------------------- Service 推送
+
+  void _onDevices(List<Device> devices) {
+    _devices = devices;
+    notifyListeners();
+  }
+
+  void _onCurrentDevice(Device? device) {
+    if (device?.id != _current?.id) _resetVolumeInteraction();
+    _current = device;
+    if (!isOnline) _resetVolumeInteraction();
+    notifyListeners();
+  }
+
+  void _onState(DeviceState state) {
+    _state = state;
+    if (!_isDraggingVolume && _pendingVolume == state.volume) {
+      _pendingVolume = null;
+      _pendingVolumeTimer?.cancel();
+      _pendingVolumeTimer = null;
+    }
+    notifyListeners();
+  }
+
+  Future<void> _guard(Future<void> call) async {
+    try {
+      await call;
+    } on DeviceOfflineException catch (e) {
+      debugPrint('Device offline: $e');
+    } catch (e, st) {
+      debugPrint('DeviceService call failed: $e\n$st');
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final s in _subscriptions) {
+      s.cancel();
+    }
+    _cancelThrottle();
+    _pendingVolumeTimer?.cancel();
+    super.dispose();
+  }
+}

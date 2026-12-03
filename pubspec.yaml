@@ -1,0 +1,24 @@
+name: bt_remote
+description: 蓝牙播放器遥控 App（UI + Mock 数据）。
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  # Flutter 3.35+（需要 AppBarThemeData / InputDecorationThemeData）
+  sdk: ^3.9.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # SDK 自带的本地化包，用于中文的系统文案（复制/粘贴菜单等），不是第三方库。
+  flutter_localizations:
+    sdk: flutter
+  provider: ^6.1.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true

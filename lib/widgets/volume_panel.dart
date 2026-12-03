@@ -1,0 +1,94 @@
+import 'package:flutter/material.dart';
+
+import '../theme/app_theme.dart';
+import 'radio_dial_volume.dart';
+
+/// 音量面板：居中数值 + 收音机刻度窗。不带外层卡片。
+///
+/// [value] 是设备回传的音量（刻度窗上方居中的数字），[dialValue] 是刻度窗指针位置。
+/// 静音时刻度窗降到 35% 不透明度且不可拖动，数字换成 MUTE。
+/// 离线时的整体置灰由外层处理。
+class VolumePanel extends StatelessWidget {
+  const VolumePanel({
+    super.key,
+    required this.value,
+    required this.dialValue,
+    required this.isMuted,
+    required this.enabled,
+    required this.onChangeStart,
+    required this.onChanged,
+    required this.onChangeEnd,
+  });
+
+  final int value;
+  final int dialValue;
+  final bool isMuted;
+  final bool enabled;
+  final ValueChanged<int> onChangeStart;
+  final ValueChanged<int> onChanged;
+  final ValueChanged<int> onChangeEnd;
+
+  @override
+  Widget build(BuildContext context) {
+    final adjustable = enabled && !isMuted;
+
+    // 不加外层卡片：直接放在页面背景上，左右与上方设备卡片对齐。
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            height: 30,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 180),
+                  child: isMuted
+                      ? const Text(
+                          'MUTE',
+                          key: ValueKey('mute'),
+                          style: TextStyle(
+                            color: AppColors.gold,
+                            fontSize: 15,
+                            letterSpacing: 4,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        )
+                      : Text(
+                          '$value',
+                          key: const ValueKey('value'),
+                          style: const TextStyle(
+                            color: AppColors.textPrimary,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w300,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          AnimatedOpacity(
+            duration: const Duration(milliseconds: 180),
+            opacity: isMuted ? AppColors.mutedDialOpacity : 1,
+            child: IgnorePointer(
+              ignoring: !adjustable,
+              child: RadioDialVolume(
+                value: dialValue,
+                enabled: adjustable,
+                onChangeStart: onChangeStart,
+                onChanged: onChanged,
+                onChangeEnd: onChangeEnd,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
