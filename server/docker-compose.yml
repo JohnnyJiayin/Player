@@ -24,7 +24,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:-dev-only-secret-change-me-0123456789abcdef}
       ENV: ${ENV:-development}
       SMS_PROVIDER: ${SMS_PROVIDER:-console}
-      APPLE_BUNDLE_ID: ${APPLE_BUNDLE_ID:-com.example.bt_remote}
+      APPLE_BUNDLE_ID: ${APPLE_BUNDLE_ID:-com.example.btRemote}
     ports:
       - "8000:8000"
     depends_on:

@@ -1,0 +1,232 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
+import 'package:sign_in_with_apple/sign_in_with_apple.dart';
+
+import '../theme/app_theme.dart';
+import '../viewmodels/auth_view_model.dart';
+import 'agreement_page.dart';
+import 'chat_page.dart';
+
+/// 登录页（L-02 ~ L-04）。登录成功后用 pushReplacement 进入聊天页。
+class LoginPage extends StatefulWidget {
+  const LoginPage({super.key});
+
+  @override
+  State<LoginPage> createState() => _LoginPageState();
+}
+
+class _LoginPageState extends State<LoginPage> {
+  late final AuthViewModel _vm;
+  late final TextEditingController _phone;
+  late final TextEditingController _code;
+  late final TapGestureRecognizer _termsTap;
+  late final TapGestureRecognizer _privacyTap;
+
+  @override
+  void initState() {
+    super.initState();
+    _vm = context.read<AuthViewModel>();
+    _phone = TextEditingController(text: _vm.phone);
+    _code = TextEditingController(text: _vm.code);
+    _termsTap = TapGestureRecognizer()..onTap = () => _openAgreement(Agreement.terms);
+    _privacyTap = TapGestureRecognizer()..onTap = () => _openAgreement(Agreement.privacy);
+  }
+
+  @override
+  void dispose() {
+    _phone.dispose();
+    _code.dispose();
+    _termsTap.dispose();
+    _privacyTap.dispose();
+    super.dispose();
+  }
+
+  void _openAgreement(Agreement a) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => AgreementPage(agreement: a)),
+    );
+  }
+
+  void _toast(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message), duration: const Duration(seconds: 2)));
+  }
+
+  Future<void> _sendCode() async {
+    final r = await _vm.sendCode();
+    if (!mounted) return;
+    if (r.ok) {
+      _toast('验证码已发送');
+    } else if (r.message != null) {
+      _toast(r.message!);
+    }
+  }
+
+  Future<void> _handleLogin(Future<ActionResult> Function() action) async {
+    FocusScope.of(context).unfocus();
+    final r = await action();
+    if (!mounted) return;
+    if (r.ok) {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute<void>(builder: (_) => const ChatPage()),
+      );
+    } else if (r.message != null) {
+      _toast(r.message!);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vm = context.watch<AuthViewModel>();
+    final textTheme = Theme.of(context).textTheme;
+    final showApple = defaultTargetPlatform == TargetPlatform.iOS;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('登录')),
+      body: SafeArea(
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTap: () => FocusScope.of(context).unfocus(),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
+            children: [
+              const _Logo(),
+              const SizedBox(height: 32),
+              TextField(
+                key: const Key('login.phone'),
+                controller: _phone,
+                keyboardType: TextInputType.phone,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(11),
+                ],
+                decoration: const InputDecoration(
+                  hintText: '请输入手机号',
+                  prefixIcon: Icon(Icons.phone_iphone_rounded),
+                ),
+                onChanged: vm.setPhone,
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      key: const Key('login.code'),
+                      controller: _code,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(6),
+                      ],
+                      decoration: const InputDecoration(
+                        hintText: '6 位验证码',
+                        prefixIcon: Icon(Icons.sms_outlined),
+                      ),
+                      onChanged: vm.setCode,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  SizedBox(
+                    width: 120,
+                    child: OutlinedButton(
+                      key: const Key('login.sendCode'),
+                      onPressed: vm.canSendCode ? _sendCode : null,
+                      child: Text(vm.secondsLeft > 0 ? '${vm.secondsLeft} 秒后重发' : '获取验证码'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 24),
+              FilledButton(
+                key: const Key('login.submit'),
+                onPressed: vm.canSubmitSms ? () => _handleLogin(vm.loginWithSms) : null,
+                child: vm.isLoggingIn
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.onGold),
+                      )
+                    : const Text('登录'),
+              ),
+              if (showApple) ...[
+                const SizedBox(height: 16),
+                SignInWithAppleButton(
+                  key: const Key('login.apple'),
+                  text: '通过 Apple 登录',
+                  style: SignInWithAppleButtonStyle.white,
+                  onPressed: () => _handleLogin(vm.loginWithApple),
+                ),
+              ],
+              const SizedBox(height: 32),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Checkbox(
+                    key: const Key('login.agree'),
+                    value: vm.agreed,
+                    onChanged: (v) => vm.setAgreed(v ?? false),
+                  ),
+                  Expanded(
+                    child: Text.rich(
+                      TextSpan(
+                        style: textTheme.bodySmall?.copyWith(color: AppColors.textSecondary),
+                        children: [
+                          const TextSpan(text: '我已阅读并同意'),
+                          TextSpan(
+                            text: '《用户协议》',
+                            style: const TextStyle(color: AppColors.gold),
+                            recognizer: _termsTap,
+                          ),
+                          const TextSpan(text: '和'),
+                          TextSpan(
+                            text: '《隐私政策》',
+                            style: const TextStyle(color: AppColors.gold),
+                            recognizer: _privacyTap,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Logo extends StatelessWidget {
+  const _Logo();
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Container(
+          width: 76,
+          height: 76,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: AppColors.surface,
+            border: Border.all(color: AppColors.gold.withValues(alpha: 0.5)),
+          ),
+          child: const Icon(Icons.speaker_rounded, size: 36, color: AppColors.gold),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          '播放器遥控',
+          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                color: AppColors.textPrimary,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 2,
+              ),
+        ),
+      ],
+    );
+  }
+}

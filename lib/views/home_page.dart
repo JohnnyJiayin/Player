@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../models/gain_level.dart';
 import '../theme/app_theme.dart';
+import '../viewmodels/auth_view_model.dart';
 import '../viewmodels/chat_view_model.dart';
 import '../viewmodels/device_view_model.dart';
 import '../widgets/connect_device_guide.dart';
@@ -15,6 +16,7 @@ import '../widgets/offline_guard.dart';
 import '../widgets/volume_panel.dart';
 import 'chat_page.dart';
 import 'device_list_sheet.dart';
+import 'login_page.dart';
 
 /// 控制主页。
 class HomePage extends StatelessWidget {
@@ -26,7 +28,10 @@ class HomePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hasUnread = context.select<ChatViewModel, bool>((vm) => vm.hasUnread);
+    // 未登录时不显示红点（L-01）。
+    final signedIn = context.select<AuthViewModel, bool>((vm) => vm.isSignedIn);
+    final hasUnread =
+        context.select<ChatViewModel, bool>((vm) => vm.hasUnread) && signedIn;
 
     return Scaffold(
       appBar: AppBar(
@@ -43,8 +48,12 @@ class HomePage extends StatelessWidget {
               isLabelVisible: hasUnread,
               child: const Icon(Icons.chat_bubble_outline_rounded),
             ),
+            // L-01：已登录直接进聊天页；未登录先进登录页，登录成功后再进聊天页。
             onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const ChatPage()),
+              MaterialPageRoute<void>(
+                builder: (_) =>
+                    context.read<AuthViewModel>().isSignedIn ? const ChatPage() : const LoginPage(),
+              ),
             ),
           ),
           const SizedBox(width: 4),

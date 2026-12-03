@@ -1,4 +1,5 @@
 import 'package:bt_remote/app.dart';
+import 'package:bt_remote/services/mock_auth_service.dart';
 import 'package:bt_remote/services/mock_chat_service.dart';
 import 'package:bt_remote/services/mock_device_service.dart';
 import 'package:bt_remote/theme/app_theme.dart';
@@ -11,7 +12,9 @@ import 'connect_device_guide_test.dart' show FakeSystemSettings;
 
 Widget _app() => BtRemoteApp(
       createDeviceService: MockDeviceService.new,
-      createChatService: () => MockChatService(failureRate: 0),
+      // 聊天需要登录（L-01），这里的聊天用例都从已登录开始。
+      createAuthService: () => MockAuthService(initialUser: MockAuthService.demoUser),
+      createChatService: (_) => MockChatService(failureRate: 0),
       createSystemSettings: FakeSystemSettings.new,
     );
 

@@ -1,5 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
+    <!-- 连客服聊天后端（API_BASE_URL）。 -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- 蓝牙（Android 12 / API 31 及以上）：连接系统里已配对的播放器。App 不用蓝牙定位。 -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission
