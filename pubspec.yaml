@@ -11,6 +11,7 @@ dependencies:
   flutter:
     sdk: flutter
   # SDK 自带的本地化包，用于中文的系统文案（复制/粘贴菜单等），不是第三方库。
+  flutter_blue_plus: 1.36.8
   flutter_localizations:
     sdk: flutter
   provider: ^6.1.2

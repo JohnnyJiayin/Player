@@ -24,6 +24,7 @@ lib/
   models/                   Device、GainLevel、DeviceState、ChatMessage
   services/                 DeviceService / ChatService 抽象类 + Mock 实现
   protocol/                 BLE 控制协议 v0.1 的 App 端实现（纯 Dart，不依赖 BLE 库）
+  ble/                      BLE 基础层：flutter_blue_plus 封装、透传通道（还没接进 main.dart）
   viewmodels/               DeviceViewModel、ChatViewModel（只依赖抽象类）
   views/                    控制主页、设备列表弹层、客服聊天页
   widgets/                  GainKnob（独立可复用）及其他控件
@@ -66,3 +67,18 @@ cd server && docker compose up --build   # http://localhost:8000/healthz
 ```
 
 CI（`.github/workflows/`）：`flutter.yml` 跑 `flutter analyze`、`flutter test` 和 Android debug 构建；`server.yml` 跑 `ruff check` 和 `pytest`（带 Postgres 服务）。
+
+## BLE 基础层（ble/）
+
+| 文件 | 内容 |
+| --- | --- |
+| `ble_uuids.dart` | 透传 Service / RX / TX 的 UUID。硬件方还没给（#2 Q8），读取会抛“UUID 待硬件方提供，见 #2 Q8” |
+| `ble_central.dart` | `BleCentral` 抽象：蓝牙状态、系统已连接设备、连接/断开事件、发现服务、Notify、Write Without Response |
+| `flutter_blue_plus_central.dart` | `BleCentral` 的真实实现，整个 App 只有这个文件 import flutter_blue_plus |
+| `ble_protocol_transport.dart` | `ProtocolTransport` 的 BLE 实现：连接 → 发现服务 → 先打开 TX 通知 → 之后才写 RX；断开后再写抛 `BleDisconnectedException` |
+
+权限：Android 12+ 申请 `BLUETOOTH_CONNECT`、`BLUETOOTH_SCAN`（`neverForLocation`），Android 11 及以下用旧蓝牙权限 + 定位；iOS 用 `NSBluetoothAlwaysUsageDescription`。
+
+flutter_blue_plus 锁定在 1.36.8：这是最后一个 BSD-3 许可的版本，2.x 起改为非营利免费、商业使用需付费的许可，并要求在代码里声明许可类型。升级前需要项目负责人确认许可。
+
+UUID 到了之后：在 `ble_uuids.dart` 填上常量，写一个基于 `BleCentral` + `ProtocolClient` 的 `DeviceService`，在 `main.dart` 里替换 `MockDeviceService`。
