@@ -1,0 +1,35 @@
+# 本地开发：docker compose up --build
+# API: http://localhost:8000   Postgres: localhost:${DB_PORT:-5432}（用户/密码/库都是 player；5432 被占用时设 DB_PORT）
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: player
+      POSTGRES_PASSWORD: player
+      POSTGRES_DB: player
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U player -d player"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+asyncpg://player:player@db:5432/player
+      JWT_SECRET: ${JWT_SECRET:-dev-only-secret-change-me-0123456789abcdef}
+      ENV: ${ENV:-development}
+      SMS_PROVIDER: ${SMS_PROVIDER:-console}
+      APPLE_BUNDLE_ID: ${APPLE_BUNDLE_ID:-com.example.bt_remote}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
