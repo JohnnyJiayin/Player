@@ -28,6 +28,9 @@ class VolumePanel extends StatelessWidget {
   final ValueChanged<int> onChanged;
   final ValueChanged<int> onChangeEnd;
 
+  /// 音量超过这个值时，数字和刻度窗指针为红色；不超过时为绿色。
+  static const int warningAbove = 80;
+
   @override
   Widget build(BuildContext context) {
     final adjustable = enabled && !isMuted;
@@ -58,15 +61,18 @@ class VolumePanel extends StatelessWidget {
                             fontWeight: FontWeight.w500,
                           ),
                         )
-                      : Text(
-                          '$value',
+                      : AnimatedDefaultTextStyle(
                           key: const ValueKey('value'),
-                          style: const TextStyle(
-                            color: AppColors.textPrimary,
+                          duration: const Duration(milliseconds: 180),
+                          style: TextStyle(
+                            color: value > warningAbove
+                                ? AppColors.volumeWarning
+                                : AppColors.volumeNormal,
                             fontSize: 22,
                             fontWeight: FontWeight.w300,
-                            fontFeatures: [FontFeature.tabularFigures()],
+                            fontFeatures: const [FontFeature.tabularFigures()],
                           ),
+                          child: Text('$value'),
                         ),
                 ),
               ],
@@ -81,6 +87,7 @@ class VolumePanel extends StatelessWidget {
               child: RadioDialVolume(
                 value: dialValue,
                 enabled: adjustable,
+                warningAbove: warningAbove,
                 onChangeStart: onChangeStart,
                 onChanged: onChanged,
                 onChangeEnd: onChangeEnd,

@@ -20,8 +20,8 @@ class GainKnobStyle {
     this.plinth = AppColors.surface,
     this.plinthEdge = AppColors.divider,
     this.gap = AppColors.background,
-    this.activeLabel = AppColors.gold,
-    this.inactiveLabel = AppColors.textSecondary,
+    this.activeLabel = AppColors.knobLabelActive,
+    this.inactiveLabel = AppColors.knobLabelInactive,
     this.track = AppColors.divider,
     this.disabled = AppColors.disabled,
     this.shadow = AppColors.shadow,
@@ -69,7 +69,8 @@ class GainKnobStyle {
 /// * [selectedIndex] 是外部（设备回传）确认过的档位，对应标签高亮。
 ///
 /// 角度约定：0° 指向正上方，顺时针为正。档位均匀分布在
-/// [minAngle]..[maxAngle] 之间。
+/// [minAngle]..[maxAngle] 之间（默认 -105°..105°，偏上半圈，下方留白），
+/// 指针只在这个范围内转动。
 class GainKnob extends StatefulWidget {
   const GainKnob({
     super.key,
@@ -78,8 +79,8 @@ class GainKnob extends StatefulWidget {
     this.onChanged,
     this.enabled = true,
     this.size = 260,
-    this.minAngle = -135,
-    this.maxAngle = 135,
+    this.minAngle = -105,
+    this.maxAngle = 105,
     this.style = const GainKnobStyle(),
     this.semanticLabel = '增益',
   });
@@ -106,8 +107,8 @@ class GainKnob extends StatefulWidget {
   static double angleForIndex(
     int index,
     int count, {
-    double minAngle = -135,
-    double maxAngle = 135,
+    double minAngle = -105,
+    double maxAngle = 105,
   }) {
     if (count <= 1) return (minAngle + maxAngle) / 2;
     return minAngle + (maxAngle - minAngle) * index / (count - 1);
@@ -117,8 +118,8 @@ class GainKnob extends StatefulWidget {
   static int nearestIndex(
     double angle,
     int count, {
-    double minAngle = -135,
-    double maxAngle = 135,
+    double minAngle = -105,
+    double maxAngle = 105,
   }) {
     if (count <= 1) return 0;
     final t = ((angle - minAngle) / (maxAngle - minAngle)).clamp(0.0, 1.0);
@@ -372,9 +373,18 @@ class _GainKnobState extends State<GainKnob>
             duration: const Duration(milliseconds: 200),
             style: TextStyle(
               color: color,
-              fontSize: fontSize,
-              fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+              fontSize: isSelected ? fontSize * 1.12 : fontSize,
+              fontWeight: isSelected ? FontWeight.w700 : FontWeight.w400,
               letterSpacing: 1.2,
+              // 当前档位带一圈柔和的金色光晕，切换时一眼能看出来
+              shadows: isSelected && widget.enabled
+                  ? [
+                      Shadow(
+                        color: style.activeLabel.withValues(alpha: 0.55),
+                        blurRadius: 10,
+                      ),
+                    ]
+                  : const [],
             ),
             child: ExcludeSemantics(child: Text(widget.labels[index])),
           ),
@@ -474,21 +484,21 @@ class _KnobPainter extends CustomPainter {
       if (isSelected && enabled) {
         canvas.drawCircle(
           p,
-          6,
+          8,
           Paint()
-            ..color = style.activeLabel.withValues(alpha: 0.35)
-            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+            ..color = style.activeLabel.withValues(alpha: 0.55)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
         );
       }
       canvas.drawCircle(
         p,
-        isSelected ? 3 : 2.2,
+        isSelected ? 3.4 : 2,
         Paint()
           ..color = !enabled
               ? style.disabled
               : isSelected
                   ? style.activeLabel
-                  : style.inactiveLabel.withValues(alpha: 0.5),
+                  : style.inactiveLabel,
       );
     }
   }

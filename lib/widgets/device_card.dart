@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../models/device.dart';
 import '../theme/app_theme.dart';
-import 'battery_indicator.dart';
 import 'status_dot.dart';
 
 /// 当前设备卡片。离线时仍显示最近使用的设备。
@@ -42,27 +41,20 @@ class DeviceCard extends StatelessWidget {
             ),
             const SizedBox(width: 14),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    d?.name ?? '未选择设备',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: online
-                          ? AppColors.textPrimary
-                          : AppColors.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  ConnectionStatus(isOnline: online),
-                ],
+              child: Text(
+                d?.name ?? '未选择设备',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: online
+                      ? AppColors.textPrimary
+                      : AppColors.textSecondary,
+                ),
               ),
             ),
-            if (d != null) BatteryIndicator(level: d.battery, active: online),
+            const SizedBox(width: 12),
+            ConnectionStatus(isOnline: online),
           ],
         ),
       ),

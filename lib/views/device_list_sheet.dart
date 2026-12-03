@@ -4,7 +4,6 @@ import 'package:provider/provider.dart';
 import '../models/device.dart';
 import '../theme/app_theme.dart';
 import '../viewmodels/device_view_model.dart';
-import '../widgets/battery_indicator.dart';
 import '../widgets/status_dot.dart';
 
 /// 从主页左上角打开的设备列表弹层。
@@ -109,17 +108,11 @@ class _DeviceTile extends StatelessWidget {
           ],
         ),
       ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          BatteryIndicator(level: device.battery, active: online, compact: true),
-          SizedBox(
-            width: 32,
-            child: isCurrent
-                ? const Icon(Icons.check_rounded, color: AppColors.gold, size: 20)
-                : null,
-          ),
-        ],
+      trailing: SizedBox(
+        width: 32,
+        child: isCurrent
+            ? const Icon(Icons.check_rounded, color: AppColors.gold, size: 20)
+            : null,
       ),
     );
   }

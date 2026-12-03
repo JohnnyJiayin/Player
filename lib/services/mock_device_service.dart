@@ -17,7 +17,7 @@ class MockDeviceService implements DeviceService {
   final List<Device> _devices = [
     const Device(
       id: 'dev-01',
-      name: '客厅播放器',
+      name: 'FORMS',
       serialNumber: 'BTP-2405-0012',
       isOnline: true,
       battery: 82,

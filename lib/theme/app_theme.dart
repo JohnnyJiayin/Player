@@ -12,20 +12,30 @@ abstract final class AppColors {
   /// 分割线、边框
   static const Color divider = Color(0xFF2A2A2A);
 
-  /// 主香槟金：点缀色（当前档位、开关开启、滑块填充、图标按钮）
-  static const Color gold = Color(0xFFC8A96A);
+  // 以下三档香槟金取自产品实物（喷砂阳极氧化铝）照片：
+  // 保留实物的色相（约 30°–34°），饱和度提到约 36%–48%（金色更足），
+  // 亮度略高于实物照片，在黑底上更显眼。
+
+  /// 主香槟金：点缀色（当前档位、开关开启、指针、图标按钮）
+  static const Color gold = Color(0xFFC49E6E);
 
   /// 亮香槟金：渐变高光、按下状态
-  static const Color goldLight = Color(0xFFE6D3A3);
+  static const Color goldLight = Color(0xFFD7B88E);
 
   /// 暗香槟金：渐变阴影、旋钮滚花
-  static const Color goldDark = Color(0xFF8A7344);
+  static const Color goldDark = Color(0xFF926A45);
 
   /// 主文字
   static const Color textPrimary = Color(0xFFFFFFFF);
 
   /// 次要文字
   static const Color textSecondary = Color(0xFF9E9E9E);
+
+  /// 旋钮当前档位的标签、圆点和光晕（与在线绿点同色）
+  static const Color knobLabelActive = online;
+
+  /// 旋钮未选中档位的标签和圆点：比次要文字暗一档，拉开与当前档位（亮香槟金）的亮度差
+  static const Color knobLabelInactive = Color(0xFF666666);
 
   /// 禁用状态（离线时的控件）
   static const Color disabled = Color(0xFF4A4A4A);
@@ -43,16 +53,22 @@ abstract final class AppColors {
   static const Color shadow = Color(0xFF000000);
 
   /// 音量刻度窗背景
-  static const Color dialWindow = Color(0xFF111111);
+  static const Color dialWindow = Color(0xFF181818);
 
   /// 刻度窗短刻度 / 中刻度
-  static const Color tickMinor = Color(0xFF4A4A4A);
+  static const Color tickMinor = Color(0xFF747474);
 
   /// 刻度窗长刻度（每 10）
-  static const Color tickMajor = Color(0xFF8A8A8A);
+  static const Color tickMajor = Color(0xFFC8C8C8);
+
+  /// 音量正常（不超过警戒值）时刻度窗指针和音量数字的颜色
+  static const Color volumeNormal = online;
+
+  /// 音量过高（超过警戒值）时刻度窗指针和音量数字的颜色
+  static const Color volumeWarning = error;
 
   /// 刻度窗底部基线
-  static const Color dialBaseline = Color(0xFF3A3A3A);
+  static const Color dialBaseline = Color(0xFF555555);
 
   /// 离线时整块控件的不透明度
   static const double offlineOpacity = 0.4;

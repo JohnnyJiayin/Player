@@ -1,6 +1,7 @@
 import 'package:bt_remote/app.dart';
 import 'package:bt_remote/services/mock_chat_service.dart';
 import 'package:bt_remote/services/mock_device_service.dart';
+import 'package:bt_remote/theme/app_theme.dart';
 import 'package:bt_remote/widgets/mute_switch.dart';
 import 'package:bt_remote/widgets/radio_dial_volume.dart';
 import 'package:flutter/material.dart';
@@ -15,7 +16,7 @@ void main() {
   testWidgets('主页显示当前设备和控件', (tester) async {
     await tester.pumpWidget(_app());
 
-    expect(find.text('客厅播放器'), findsOneWidget);
+    expect(find.text('FORMS'), findsOneWidget);
     expect(find.text('已连接'), findsOneWidget);
     expect(find.byType(MuteSwitch), findsOneWidget);
     expect(find.text('LO'), findsOneWidget);
@@ -38,18 +39,59 @@ void main() {
     expect(find.text('MUTE'), findsOneWidget);
   });
 
-  testWidgets('点按刻度窗跳到对应音量，数字以回传为准', (tester) async {
+  testWidgets('点按滚筒上的刻度：该刻度滚到正中，数字以回传为准', (tester) async {
     await tester.pumpWidget(_app());
 
     final rect = tester.getRect(find.byType(RadioDialVolume));
-    const inset = RadioDialVolume.horizontalInset;
-    final x = rect.left + inset + (rect.width - inset * 2) * 0.8;
-    await tester.tapAt(Offset(x, rect.center.dy));
+    // 正中是 42，往右偏 10 格的刻度是 52。
+    final dx = RadioDialVolume.dxForOffset(10, rect.width);
+    await tester.tapAt(Offset(rect.left + dx, rect.center.dy));
     await tester.pump();
     expect(find.text('42'), findsOneWidget, reason: '设备还没回传');
 
     await tester.pump(const Duration(milliseconds: 150));
-    expect(find.text('80'), findsOneWidget);
+    expect(find.text('52'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('向左拖动滚筒，音量变大', (tester) async {
+    await tester.pumpWidget(_app());
+
+    final finder = find.byType(RadioDialVolume);
+    final ppu = RadioDialVolume.pixelsPerUnit(tester.getRect(finder).width);
+    await tester.drag(finder, Offset(-ppu * 20, 0));
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(find.text('62'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('音量 ≤80 指针和数字为绿色，超过 80 变红', (tester) async {
+    await tester.pumpWidget(_app());
+
+    final finder = find.byType(RadioDialVolume);
+    Color pointer() => (tester
+            .widget<CustomPaint>(
+              find.descendant(of: finder, matching: find.byType(CustomPaint)),
+            )
+            .painter as dynamic)
+        .pointerColor as Color;
+
+    expect(pointer(), AppColors.volumeNormal);
+    expect(
+      DefaultTextStyle.of(tester.element(find.text('42'))).style.color,
+      AppColors.volumeNormal,
+    );
+
+    final ppu = RadioDialVolume.pixelsPerUnit(tester.getRect(finder).width);
+    await tester.drag(finder, Offset(-ppu * 45, 0)); // 42 → 87
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(find.text('87'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(pointer(), AppColors.volumeWarning);
+    expect(
+      DefaultTextStyle.of(tester.element(find.text('87'))).style.color,
+      AppColors.volumeWarning,
+    );
     await tester.pump(const Duration(seconds: 1));
   });
 
