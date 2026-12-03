@@ -27,6 +27,7 @@ os.environ.setdefault("APPLE_BUNDLE_ID", "com.example.test")
 
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
+
 from app.config import get_settings  # noqa: E402
 from app.db import dispose_engine, get_engine, get_sessionmaker  # noqa: E402
 from app.main import create_app  # noqa: E402

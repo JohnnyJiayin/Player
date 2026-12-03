@@ -77,4 +77,5 @@ def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(Exception)
     async def _unexpected(_: Request, exc: Exception) -> JSONResponse:
         logger.exception("Unhandled error", exc_info=exc)
-        return JSONResponse(error_body("internal_error", "服务器出错了，请稍后再试"), status_code=500)
+        body = error_body("internal_error", "服务器出错了，请稍后再试")
+        return JSONResponse(body, status_code=500)

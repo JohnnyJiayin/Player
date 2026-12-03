@@ -25,7 +25,8 @@ def get_engine() -> AsyncEngine:
 
 def get_sessionmaker() -> async_sessionmaker[AsyncSession]:
     get_engine()
-    assert _sessionmaker is not None
+    if _sessionmaker is None:  # get_engine() 一定会创建，这里只是让类型检查放心
+        raise RuntimeError("数据库还没初始化")
     return _sessionmaker
 
 
