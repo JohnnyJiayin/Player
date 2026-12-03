@@ -1,6 +1,7 @@
 import 'package:bt_remote/app.dart';
 import 'package:bt_remote/models/device.dart';
 import 'package:bt_remote/services/device_history_store.dart';
+import 'package:bt_remote/services/mock_auth_service.dart';
 import 'package:bt_remote/services/mock_chat_service.dart';
 import 'package:bt_remote/services/mock_device_service.dart';
 import 'package:bt_remote/services/system_settings.dart';
@@ -19,7 +20,8 @@ class FakeSystemSettings implements SystemSettings {
 
 Widget _app(MockDeviceService devices, FakeSystemSettings settings) => BtRemoteApp(
       createDeviceService: () => devices,
-      createChatService: () => MockChatService(failureRate: 0),
+      createAuthService: MockAuthService.new,
+      createChatService: (_) => MockChatService(failureRate: 0),
       createSystemSettings: () => settings,
     );
 

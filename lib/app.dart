@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 
+import 'services/auth_service.dart';
 import 'services/chat_service.dart';
 import 'services/device_service.dart';
 import 'services/system_settings.dart';
 import 'theme/app_theme.dart';
+import 'viewmodels/auth_view_model.dart';
 import 'viewmodels/chat_view_model.dart';
 import 'viewmodels/device_view_model.dart';
 import 'views/home_page.dart';
@@ -16,12 +18,16 @@ class BtRemoteApp extends StatelessWidget {
   const BtRemoteApp({
     super.key,
     required this.createDeviceService,
+    required this.createAuthService,
     required this.createChatService,
     required this.createSystemSettings,
   });
 
   final DeviceService Function() createDeviceService;
-  final ChatService Function() createChatService;
+  final AuthService Function() createAuthService;
+
+  /// 聊天 Service 依赖登录状态（登录后连后端，退出后清空），所以拿到 [AuthService]。
+  final ChatService Function(AuthService auth) createChatService;
   final SystemSettings Function() createSystemSettings;
 
   @override
@@ -32,13 +38,20 @@ class BtRemoteApp extends StatelessWidget {
           create: (_) => createDeviceService(),
           dispose: (_, s) => s.dispose(),
         ),
+        Provider<AuthService>(
+          create: (_) => createAuthService(),
+          dispose: (_, s) => s.dispose(),
+        ),
         Provider<ChatService>(
-          create: (_) => createChatService(),
+          create: (c) => createChatService(c.read<AuthService>()),
           dispose: (_, s) => s.dispose(),
         ),
         Provider<SystemSettings>(create: (_) => createSystemSettings()),
         ChangeNotifierProvider<DeviceViewModel>(
           create: (c) => DeviceViewModel(c.read<DeviceService>()),
+        ),
+        ChangeNotifierProvider<AuthViewModel>(
+          create: (c) => AuthViewModel(c.read<AuthService>()),
         ),
         ChangeNotifierProvider<ChatViewModel>(
           create: (c) => ChatViewModel(c.read<ChatService>()),

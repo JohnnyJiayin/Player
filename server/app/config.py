@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     jwt_secret: str = DEV_JWT_SECRET
     env: Literal["development", "test", "production"] = "development"
     sms_provider: str = "console"
-    apple_bundle_id: str = "com.example.bt_remote"
+    apple_bundle_id: str = "com.example.btRemote"
 
     # 以下不是计划要求的环境变量，给测试留的口子，一般不用改。
     apple_keys_url: str = "https://appleid.apple.com/auth/keys"

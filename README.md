@@ -82,3 +82,18 @@ CI（`.github/workflows/`）：`flutter.yml` 跑 `flutter analyze`、`flutter te
 flutter_blue_plus 锁定在 1.36.8：这是最后一个 BSD-3 许可的版本，2.x 起改为非营利免费、商业使用需付费的许可，并要求在代码里声明许可类型。升级前需要项目负责人确认许可。
 
 UUID 到了之后：在 `ble_uuids.dart` 填上常量，写一个基于 `BleCentral` + `ProtocolClient` 的 `DeviceService`，在 `main.dart` 里替换 `MockDeviceService`。
+
+## 连后端（API_BASE_URL）
+
+登录和客服聊天默认用 Mock（任意合法手机号 + 验证码 `123456` 即可登录），不需要后端。要连真实后端：
+
+```sh
+cd server && docker compose up --build                         # 先起后端，见 server/README.md
+flutter run --dart-define=API_BASE_URL=http://10.0.2.2:8000    # Android 模拟器（10.0.2.2 是宿主机）
+flutter run --dart-define=API_BASE_URL=http://localhost:8000   # iOS 模拟器
+```
+
+- 后端用 `SMS_PROVIDER=console` 时，验证码打在后端日志里（`docker compose logs -f api`）
+- debug 包允许 http 连本机后端；正式包必须用 https（生产环境的后端只开 HTTPS / WSS）
+- 登录凭证存在系统安全存储里（iOS Keychain / Android Keystore），重开 App 不用重新登录
+- 设备仍然是 Mock，和 `API_BASE_URL` 无关
