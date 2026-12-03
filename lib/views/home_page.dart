@@ -7,6 +7,7 @@ import '../models/gain_level.dart';
 import '../theme/app_theme.dart';
 import '../viewmodels/chat_view_model.dart';
 import '../viewmodels/device_view_model.dart';
+import '../widgets/connect_device_guide.dart';
 import '../widgets/device_card.dart';
 import '../widgets/gain_knob.dart';
 import '../widgets/mute_switch.dart';
@@ -53,11 +54,18 @@ class HomePage extends StatelessWidget {
         top: false,
         child: Consumer<DeviceViewModel>(
           builder: (context, vm, _) {
+            // D-07：一台设备都没有时，控制区换成空状态。
+            if (vm.hasNoDevice) return const NoDeviceEmptyState();
             final offline = !vm.isOnline;
             return Padding(
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
               child: Column(
                 children: [
+                  // D-07：只有历史离线设备时，设备卡片上方加提示条。
+                  if (vm.hasNoOnlineDevice) ...[
+                    const ConnectDeviceBanner(),
+                    const SizedBox(height: 12),
+                  ],
                   DeviceCard(device: vm.currentDevice),
                   const SizedBox(height: 16),
                   _SectionLabel(text: '增益', enabled: !offline),

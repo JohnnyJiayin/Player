@@ -3,36 +3,60 @@ import 'dart:async';
 import '../models/device.dart';
 import '../models/device_state.dart';
 import '../models/gain_level.dart';
+import 'device_history_store.dart';
 import 'device_service.dart';
 
-/// 内置 2 台在线设备、1 台离线设备。
+/// 默认内置 2 台在线设备、1 台离线设备；[devices] 可以指定设备列表（例如空列表，演示“没有设备”）。
 /// 每次 set 调用延迟 [responseDelay]（默认 100ms）后通过 Stream 推送新状态，模拟设备回传。
 ///
 /// 和真实设备一致（2026-12-03 与硬件方确认）：每个增益档位各自记一个音量，
 /// 切档后音量变成该档上次的音量；音量 97–100 照常保存和回传。
+///
+/// 历史设备（D-06）：设备被选为当前设备且在线时写入 [history]；
+/// 启动时从 [history] 里补出列表里没有的设备，作为离线设备显示。
 class MockDeviceService implements DeviceService {
-  MockDeviceService({this.responseDelay = const Duration(milliseconds: 100)}) {
-    _currentId = _devices.first.id;
+  MockDeviceService({
+    this.responseDelay = const Duration(milliseconds: 100),
+    List<Device>? devices,
+    Map<String, DeviceState>? states,
+    DeviceHistoryStore? history,
+    DateTime Function()? clock,
+  })  : _history = history ?? InMemoryDeviceHistoryStore(),
+        _clock = clock ?? DateTime.now {
+    if (devices != null) {
+      _devices
+        ..clear()
+        ..addAll(devices);
+      _states.clear();
+    }
+    if (states != null) _states.addAll(states);
+    _currentId = _devices.isEmpty ? null : _devices.first.id;
+    ready = _restoreHistory();
   }
 
   final Duration responseDelay;
+  final DeviceHistoryStore _history;
+  final DateTime Function() _clock;
 
-  final List<Device> _devices = [
-    const Device(
+  /// 启动时读取历史记录完成。测试里 await 它再断言。
+  late final Future<void> ready;
+
+  static const defaultDevices = <Device>[
+    Device(
       id: 'dev-01',
       name: 'FORMS',
       serialNumber: 'BTP-2405-0012',
       isOnline: true,
       battery: 82,
     ),
-    const Device(
+    Device(
       id: 'dev-02',
       name: '便携播放器',
       serialNumber: 'BTP-2411-0387',
       isOnline: true,
       battery: 46,
     ),
-    const Device(
+    Device(
       id: 'dev-03',
       name: '书房播放器',
       serialNumber: 'BTP-2309-0154',
@@ -40,6 +64,8 @@ class MockDeviceService implements DeviceService {
       battery: 15,
     ),
   ];
+
+  final List<Device> _devices = [...defaultDevices];
 
   final Map<String, DeviceState> _states = {
     'dev-01': const DeviceState(gain: GainLevel.mid, volume: 42, isMuted: false),
@@ -50,7 +76,7 @@ class MockDeviceService implements DeviceService {
   /// 每台设备、每个档位记住的音量。没记过的档位沿用切档前的音量。
   final Map<String, Map<GainLevel, int>> _gainVolumes = {};
 
-  late String _currentId;
+  String? _currentId;
 
   final _devicesController = StreamController<List<Device>>.broadcast();
   final _currentController = StreamController<Device?>.broadcast();
@@ -62,7 +88,7 @@ class MockDeviceService implements DeviceService {
   List<Device> get devices => List.unmodifiable(_devices);
 
   @override
-  Device? get currentDevice => _find(_currentId);
+  Device? get currentDevice => _currentId == null ? null : _find(_currentId!);
 
   @override
   DeviceState get state => _states[_currentId] ?? const DeviceState.initial();
@@ -85,6 +111,7 @@ class MockDeviceService implements DeviceService {
       _currentId = deviceId;
       _currentController.add(currentDevice);
       _stateController.add(state);
+      unawaited(_recordCurrent());
     });
   }
 
@@ -118,6 +145,42 @@ class MockDeviceService implements DeviceService {
     _stateController.close();
   }
 
+  /// 读取历史：列表里没有的设备补成离线设备；当前设备在线就记一次“最近使用”。
+  Future<void> _restoreHistory() async {
+    final entries = await _history.load();
+    if (_disposed) return;
+    final known = {for (final d in _devices) d.serialNumber};
+    final restored = [
+      for (final e in entries)
+        if (!known.contains(e.serialNumber))
+          Device(
+            id: 'history-${e.serialNumber}',
+            name: e.name,
+            serialNumber: e.serialNumber,
+            isOnline: false,
+            battery: 0,
+          ),
+    ];
+    if (restored.isNotEmpty) {
+      _devices.addAll(restored);
+      _currentId ??= restored.first.id;
+      _devicesController.add(devices);
+      _currentController.add(currentDevice);
+    }
+    await _recordCurrent();
+  }
+
+  /// 当前设备在线时写入历史（D-06）。
+  Future<void> _recordCurrent() async {
+    final d = currentDevice;
+    if (d == null || !d.isOnline) return;
+    await _history.upsert(DeviceHistoryEntry(
+      serialNumber: d.serialNumber,
+      name: d.name,
+      lastUsedAt: _clock(),
+    ));
+  }
+
   Map<GainLevel, int> _volumesOf(String id) =>
       _gainVolumes.putIfAbsent(id, () => {});
 
@@ -132,8 +195,8 @@ class MockDeviceService implements DeviceService {
   Future<void> _updateState(
       DeviceState Function(String id, DeviceState current) change) {
     final id = _currentId;
-    final device = _find(id);
-    if (device == null || !device.isOnline) {
+    final device = id == null ? null : _find(id);
+    if (id == null || device == null || !device.isOnline) {
       return Future.error(DeviceOfflineException(id));
     }
     return _afterDelay(() {

@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../models/device.dart';
 import '../theme/app_theme.dart';
 import '../viewmodels/device_view_model.dart';
+import '../widgets/connect_device_guide.dart';
 import '../widgets/status_dot.dart';
 
 /// 从主页左上角打开的设备列表弹层。
@@ -38,6 +39,11 @@ class DeviceListSheet extends StatelessWidget {
                   ?.copyWith(fontWeight: FontWeight.w600),
             ),
           ),
+          if (vm.hasNoOnlineDevice)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: ConnectDeviceBanner(),
+            ),
           Flexible(
             child: ListView.separated(
               shrinkWrap: true,
