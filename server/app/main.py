@@ -4,12 +4,12 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 
 from app.config import get_settings
 from app.db import dispose_engine
 from app.errors import install_error_handlers
-from app.routers import health
+from app.routers import auth, health
 
 API_PREFIX = "/api/v1"
 
@@ -25,7 +25,12 @@ def create_app() -> FastAPI:
     logging.basicConfig(level=logging.INFO)
     app = FastAPI(title="Player API", version="0.1.0", lifespan=lifespan)
     install_error_handlers(app)
+
     app.include_router(health.router)
+
+    api = APIRouter(prefix=API_PREFIX)
+    api.include_router(auth.router)
+    app.include_router(api)
     return app
 
 
