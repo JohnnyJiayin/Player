@@ -32,6 +32,9 @@ from app.config import get_settings  # noqa: E402
 from app.db import dispose_engine, get_engine, get_sessionmaker  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.models import Base  # noqa: E402
+from app.services.accounts import create_admin  # noqa: E402
+from app.services.sms import RecordingSmsSender, get_sms_sender  # noqa: E402
+from tests.helpers import new_phone, sms_login  # noqa: E402
 
 SERVER_DIR = Path(__file__).resolve().parent.parent
 
@@ -99,3 +102,34 @@ async def client(app) -> AsyncIterator[AsyncClient]:
     transport = ASGITransport(app=app, client=("203.0.113.10", 50000))
     async with AsyncClient(transport=transport, base_url="http://test") as c:
         yield c
+
+
+@pytest.fixture
+def sms_sender(app):
+    """把短信发送换成记录器，测试里用 sms_sender.last_code(phone) 取验证码。"""
+    sender = RecordingSmsSender()
+    app.dependency_overrides[get_sms_sender] = lambda: sender
+    return sender
+
+
+@pytest.fixture
+def user_login(client, sms_sender):
+    """登录一个新的普通用户，返回登录结果。"""
+
+    async def login(phone: str | None = None) -> dict:
+        return await sms_login(client, sms_sender, phone or new_phone())
+
+    return login
+
+
+@pytest.fixture
+def admin_login(client, sms_sender):
+    """创建并登录一个新的管理员。"""
+
+    async def login(name: str = "客服") -> dict:
+        phone = new_phone()
+        async with get_sessionmaker()() as s:
+            await create_admin(s, phone, name)
+        return await sms_login(client, sms_sender, phone)
+
+    return login
