@@ -1,48 +1,14 @@
-"""WebSocket：跑一个真实的 uvicorn 服务，用 websockets 客户端连接。"""
+"""WebSocket：跑一个真实的 uvicorn 服务（conftest 里的 live），用 websockets 客户端连接。"""
 
 import asyncio
 import json
 import uuid
-from collections.abc import AsyncIterator
 
-import httpx
 import pytest
-import uvicorn
-from websockets.asyncio.client import ClientConnection, connect
+from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed
 
-from tests.helpers import bearer
-
-DELIVERY_DEADLINE = 2.0  # 双方在线时 2 秒内送达（U-02）
-
-
-@pytest.fixture
-async def live(app) -> AsyncIterator[tuple[str, httpx.AsyncClient]]:
-    server = uvicorn.Server(
-        uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning", lifespan="off")
-    )
-    task = asyncio.create_task(server.serve())
-    while not server.started:  # noqa: ASYNC110 uvicorn 没有“已启动”事件可等
-        await asyncio.sleep(0.01)
-    port = server.servers[0].sockets[0].getsockname()[1]
-    async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}") as http:
-        yield f"ws://127.0.0.1:{port}/api/v1/ws", http
-    server.should_exit = True
-    await task
-
-
-async def recv_json(ws: ClientConnection, within: float = DELIVERY_DEADLINE) -> dict:
-    return json.loads(await asyncio.wait_for(ws.recv(), within))
-
-
-async def recv_type(ws: ClientConnection, type_: str, within: float = DELIVERY_DEADLINE) -> dict:
-    """在 within 秒内收到指定类型的推送（跳过其他类型）。"""
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + within
-    while True:
-        msg = await recv_json(ws, max(0.01, deadline - loop.time()))
-        if msg["type"] == type_:
-            return msg
+from tests.helpers import bearer, recv_json, recv_type
 
 
 async def test_invalid_token_closes_with_4401(live) -> None:

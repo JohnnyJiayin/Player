@@ -5,6 +5,10 @@ from fastapi import APIRouter, Depends, Request, Response
 from app.deps import CurrentUser, SessionDep
 from app.schemas import AppleLoginIn, LoginResult, RefreshIn, SmsLoginIn, SmsSendIn, UserOut
 from app.services import accounts, apple, sms, tokens
+from app.services.hub import ConnectionHub
+
+# 和 routers/ws.py 的 CLOSE_UNAUTHORIZED 是同一个关闭码（令牌无效）。
+CLOSE_UNAUTHORIZED = 4401
 
 router = APIRouter()
 
@@ -58,3 +62,17 @@ async def logout(body: RefreshIn, session: SessionDep) -> Response:
 @router.get("/me")
 async def me(user: CurrentUser) -> UserOut:
     return UserOut.of(user)
+
+
+@router.delete("/me", status_code=204)
+async def delete_me(user: CurrentUser, request: Request, session: SessionDep) -> Response:
+    """注销账号（L-07）：删除账号、会话和消息，不可恢复。App 里二次确认后才调用。"""
+    deleted = await accounts.delete_account(session, user)
+    hub: ConnectionHub = request.app.state.hub
+    # 这个账号在其他手机上的连接也断开；它们的令牌已经失效（账号不存在了）。
+    await hub.close_user(deleted.user_id, CLOSE_UNAUTHORIZED)
+    if deleted.conversation_id is not None:
+        await hub.send_to_admins(
+            {"type": "conversation.deleted", "conversation_id": str(deleted.conversation_id)}
+        )
+    return Response(status_code=204)

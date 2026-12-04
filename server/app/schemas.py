@@ -1,4 +1,4 @@
-"""接口数据结构（Sprint 1 计划 6.2）。"""
+"""接口数据结构（Sprint 1 计划 6.2；会话列表是 Sprint 2 新增）。"""
 
 import uuid
 from datetime import datetime
@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from app.models.account import User
 from app.models.chat import Message
 from app.services.accounts import mask_phone
+from app.services.chat import ConversationSummary
 from app.services.tokens import IssuedTokens
 
 
@@ -91,6 +92,31 @@ class MessageOut(BaseModel):
             text=m.text,
             created_at=m.created_at,
         )
+
+
+class ConversationSummaryOut(BaseModel):
+    """管理员会话列表里的一行（M-01）。"""
+
+    id: str
+    user: UserOut
+    unread_count: int
+    last_message_at: datetime | None
+    last_message: MessageOut | None
+
+    @classmethod
+    def of(cls, s: "ConversationSummary") -> "ConversationSummaryOut":
+        return cls(
+            id=str(s.conversation.id),
+            user=UserOut.of(s.user),
+            unread_count=s.unread_count,
+            last_message_at=s.conversation.last_message_at,
+            last_message=MessageOut.of(s.last_message) if s.last_message else None,
+        )
+
+
+class ConversationListOut(BaseModel):
+    conversations: list[ConversationSummaryOut]
+    has_more: bool
 
 
 class MessagePage(BaseModel):
