@@ -313,6 +313,88 @@ void main() {
     expect(connector.uris.last.queryParameters['token'], 'a2');
   });
 
+  chatTest('普通用户没有会话列表，也不去请求', (tester) async {
+    await setUpService(tester);
+    await start(tester);
+    await settle(tester);
+
+    expect(service.conversations, isEmpty);
+    await service.refreshConversations();
+    await service.openConversation('conv-x');
+    await settle(tester);
+    expect(backend.requests.where((r) => r.url.path.endsWith('/conversations')), isEmpty);
+    expect(backend.requestsTo('/conversations/conv-x/messages'), isEmpty);
+  });
+
+  chatTest('N-04 断网时发送：标为失败、不丢；重连补拉之后还在，可以重发', (tester) async {
+    await setUpService(tester);
+    backend.addMessage(fromUser: false, text: '您好');
+    await start(tester);
+    await settle(tester);
+
+    // 网络断开：WebSocket 掉线，请求都发不出去。
+    backend.offline = true;
+    connector.fail = true;
+    connector.last.serverClose();
+    await settle(tester);
+    await service.sendMessage('断网时发的');
+    await settle(tester);
+    expect(service.messages.last.text, '断网时发的');
+    expect(service.messages.last.status, MessageStatus.failed);
+
+    // 网络恢复：自动重连，补上断开期间客服的回复；失败的那条还在最后。
+    backend.offline = false;
+    connector.fail = false;
+    backend.addMessage(fromUser: false, text: '断开时客服回的');
+    await tester.pump(const Duration(seconds: 1));
+    await settle(tester);
+    expect(connector.uris, hasLength(2));
+    expect(service.messages.map((m) => m.text), ['您好', '断开时客服回的', '断网时发的']);
+    final failed = service.messages.last;
+    expect(failed.status, MessageStatus.failed);
+
+    await service.resendMessage(failed.id);
+    await settle(tester);
+    expect(service.messages.last.status, MessageStatus.sent);
+    expect(backend.messages.where((m) => m['text'] == '断网时发的'), hasLength(1));
+  });
+
+  chatTest('N-04 心跳没有回应：当作连接已断，关掉重连并补拉', (tester) async {
+    await setUpService(tester);
+    await start(tester);
+    await settle(tester);
+    final dead = connector.last;
+
+    // 第一次心跳发出去，对面一直没动静。
+    await tester.pump(const Duration(seconds: 25));
+    expect(dead.sent, hasLength(1));
+    backend.addMessage(fromUser: false, text: '连接假死期间的回复');
+    await tester.pump(const Duration(seconds: 25));
+    expect(dead.closedByClient, isTrue);
+    expect(dead.sent, hasLength(1), reason: '不再往死连接上发');
+
+    await tester.pump(const Duration(seconds: 1));
+    await settle(tester);
+    expect(connector.uris, hasLength(2));
+    expect(service.messages.single.text, '连接假死期间的回复');
+  });
+
+  chatTest('N-04 心跳有回应（或者收到任何推送）就不重连', (tester) async {
+    await setUpService(tester);
+    await start(tester);
+    await settle(tester);
+    final socket = connector.last;
+
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(seconds: 25));
+      socket.push({'type': 'pong'});
+      await settle(tester);
+    }
+    expect(socket.sent, hasLength(4));
+    expect(socket.closedByClient, isFalse);
+    expect(connector.uris, hasLength(1));
+  });
+
   chatTest('每 25 秒发一次心跳', (tester) async {
     await setUpService(tester);
     await start(tester);

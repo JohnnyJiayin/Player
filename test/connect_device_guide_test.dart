@@ -12,10 +12,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class FakeSystemSettings implements SystemSettings {
+  /// 打开过几次系统蓝牙设置。
   int opened = 0;
+
+  /// 打开过几次本 App 的设置页。
+  int appSettingsOpened = 0;
 
   @override
   Future<void> openBluetoothSettings() async => opened++;
+
+  @override
+  Future<void> openAppSettings() async => appSettingsOpened++;
 }
 
 Widget _app(MockDeviceService devices, FakeSystemSettings settings) => BtRemoteApp(

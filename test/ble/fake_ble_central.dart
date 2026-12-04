@@ -35,6 +35,9 @@ class FakeBleCentral implements BleCentral {
   Future<List<BleDevice>> systemDevices({required List<String> serviceUuids}) async => const [];
 
   @override
+  Stream<BleDevice> scan({required String name, required Duration timeout}) => const Stream.empty();
+
+  @override
   Stream<BleConnectionEvent> get connectionEvents => _events.stream;
 
   @override

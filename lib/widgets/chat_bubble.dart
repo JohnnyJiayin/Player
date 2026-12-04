@@ -3,11 +3,15 @@ import 'package:flutter/material.dart';
 import '../models/chat_message.dart';
 import '../theme/app_theme.dart';
 
-/// 一条聊天消息：我发的靠右（金底黑字），客服的靠左（深灰底白字）。
+/// 一条聊天消息：我发的靠右（金底黑字），对方的靠左（深灰底白字）。
 class ChatBubble extends StatelessWidget {
-  const ChatBubble({super.key, required this.message, this.onRetry});
+  const ChatBubble({super.key, required this.message, this.onRetry, this.peerIsUser = false});
 
   final ChatMessage message;
+
+  /// 对方是不是用户。普通用户看到的对方是客服（耳机头像）；
+  /// 管理员看到的对方是用户（人像头像）。
+  final bool peerIsUser;
 
   /// 发送失败时点击感叹号（或气泡）重发。
   final VoidCallback? onRetry;
@@ -50,7 +54,10 @@ class ChatBubble extends StatelessWidget {
       mainAxisAlignment: isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        if (!isMe) ...[const _AgentAvatar(size: _avatarSize), const SizedBox(width: _avatarGap)],
+        if (!isMe) ...[
+          _PeerAvatar(size: _avatarSize, isUser: peerIsUser),
+          const SizedBox(width: _avatarGap),
+        ],
         if (isMe) ...[_StatusMark(message: message, onRetry: onRetry), const SizedBox(width: 6)],
         Flexible(child: bubble),
       ],
@@ -77,10 +84,11 @@ class ChatBubble extends StatelessWidget {
   }
 }
 
-class _AgentAvatar extends StatelessWidget {
-  const _AgentAvatar({required this.size});
+class _PeerAvatar extends StatelessWidget {
+  const _PeerAvatar({required this.size, required this.isUser});
 
   final double size;
+  final bool isUser;
 
   @override
   Widget build(BuildContext context) {
@@ -92,7 +100,11 @@ class _AgentAvatar extends StatelessWidget {
         color: AppColors.surface,
         border: Border.all(color: AppColors.cardBorder),
       ),
-      child: Icon(Icons.support_agent_rounded, size: size * 0.56, color: AppColors.gold),
+      child: Icon(
+        isUser ? Icons.person_rounded : Icons.support_agent_rounded,
+        size: size * 0.56,
+        color: AppColors.gold,
+      ),
     );
   }
 }

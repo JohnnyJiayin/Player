@@ -12,4 +12,7 @@ class AppSettingsSystemSettings implements SystemSettings {
     }
     return AppSettings.openAppSettings();
   }
+
+  @override
+  Future<void> openAppSettings() => AppSettings.openAppSettings();
 }

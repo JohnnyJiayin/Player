@@ -4,6 +4,7 @@ import 'package:bt_remote/services/api/api_auth_service.dart';
 import 'package:bt_remote/services/api/api_client.dart';
 import 'package:bt_remote/services/api/token_store.dart';
 import 'package:bt_remote/services/auth_service.dart';
+import 'package:bt_remote/services/mock_auth_service.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -126,5 +127,65 @@ void main() {
     expect(bodyOf(requests.single), {'refresh_token': 'r1'});
     expect(s.isSignedIn, isFalse);
     expect(store.session, isNull);
+  });
+
+  test('L-07 注销账号：带访问令牌调 DELETE /me，成功后清掉本机令牌并通知已退出', () async {
+    store.session = session('a1', 'r1');
+    final s = serviceWith((r) async => http.Response('', 204));
+    await s.ready;
+    final events = <Object?>[];
+    s.userStream.listen(events.add);
+
+    await s.deleteAccount();
+    await Future<void>.delayed(Duration.zero);
+
+    final r = requests.single;
+    expect(r.method, 'DELETE');
+    expect(r.url.path, '/api/v1/me');
+    expect(r.headers['Authorization'], 'Bearer a1');
+    expect(s.isSignedIn, isFalse);
+    expect(store.session, isNull);
+    expect(events.last, isNull);
+  });
+
+  test('L-07 注销失败：抛 AuthException，登录状态和令牌都保留', () async {
+    store.session = session('a1', 'r1');
+    final s = serviceWith((r) async => throw http.ClientException('offline'));
+    await s.ready;
+
+    await expectLater(
+      s.deleteAccount(),
+      throwsA(isA<AuthException>().having((e) => e.code, 'code', 'network_error')),
+    );
+    expect(s.isSignedIn, isTrue);
+    expect(store.session, isNotNull);
+  });
+
+  test('L-07 管理员不能注销：显示后端给的提示', () async {
+    store.session = session('a1', 'r1');
+    final s = serviceWith(
+      (r) async => errorResponse(403, 'admin_cannot_delete', '管理员账号不能在 App 内注销，请联系后台处理'),
+    );
+    await s.ready;
+
+    await expectLater(
+      s.deleteAccount(),
+      throwsA(isA<AuthException>().having((e) => e.message, 'message', '管理员账号不能在 App 内注销，请联系后台处理')),
+    );
+    expect(s.isSignedIn, isTrue);
+  });
+
+  test('连后端时没有固定验证码：Mock 的管理员手机号 + 123456 原样交给后端，后端拒绝就登录失败', () async {
+    final s = serviceWith((r) async => errorResponse(400, 'invalid_code', '验证码不正确'));
+    await s.ready;
+
+    await expectLater(
+      s.loginWithSms(MockAuthService.adminPhone, MockAuthService.validCode),
+      throwsA(isA<AuthException>().having((e) => e.code, 'code', 'invalid_code')),
+    );
+    expect(s.isSignedIn, isFalse);
+    expect(store.session, isNull);
+    expect(requests.single.url.path, '/api/v1/auth/sms/login');
+    expect(bodyOf(requests.single), {'phone': '13900000000', 'code': '123456'});
   });
 }

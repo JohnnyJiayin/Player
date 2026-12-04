@@ -41,8 +41,12 @@ abstract class AuthService {
   /// Apple 登录（仅 iOS）。用户取消时抛 [AuthCancelled]。
   Future<AuthUser> loginWithApple();
 
-  /// 退出登录（L-06 的界面在 Sprint 2）。
+  /// 退出登录（L-06）。
   Future<void> logout();
+
+  /// 注销账号（L-07）：后端删除账号、会话和消息，不可恢复；成功后本机变成未登录。
+  /// 失败时抛 [AuthException]，登录状态不变。
+  Future<void> deleteAccount();
 
   void dispose();
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/device.dart';
 import '../theme/app_theme.dart';
+import 'firmware_notice.dart';
 import 'status_dot.dart';
 
 /// 当前设备卡片。离线时仍显示最近使用的设备。
@@ -54,7 +55,10 @@ class DeviceCard extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 12),
-            ConnectionStatus(isOnline: online),
+            ConnectionStatus(
+              isOnline: online,
+              warning: d?.problem == null ? null : DeviceProblemNotice.titleOf(d!.problem!),
+            ),
           ],
         ),
       ),

@@ -83,6 +83,12 @@ class ApiAuthService implements AuthService {
     await _client.clearSession();
   }
 
+  @override
+  Future<void> deleteAccount() async {
+    await _guard(() => _client.send('DELETE', '/me'));
+    await _client.clearSession();
+  }
+
   String _newNonce() {
     final bytes = List<int>.generate(32, (_) => _random.nextInt(256));
     return base64Url.encode(bytes).replaceAll('=', '');

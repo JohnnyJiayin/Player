@@ -108,6 +108,24 @@ class MockDeviceService implements DeviceService {
   Stream<DeviceState> get stateStream => _stateController.stream;
 
   @override
+  BluetoothStatus get bluetoothStatus => BluetoothStatus.ready;
+
+  @override
+  Stream<BluetoothStatus> get bluetoothStatusStream => const Stream.empty();
+
+  /// Mock 的设备列表是固定的，没有可找的。
+  @override
+  Future<void> refresh() async {}
+
+  @override
+  void suspend() {}
+
+  /// 下一条 set 指令失败（C-06）：延迟后把当前值重新推一遍，再抛 [DeviceCommandException]。
+  void failNextCommand() => _failNext = true;
+
+  bool _failNext = false;
+
+  @override
   Future<void> selectDevice(String deviceId) {
     if (_find(deviceId) == null) {
       return Future.error(ArgumentError.value(deviceId, 'deviceId', '未知设备'));
@@ -229,8 +247,14 @@ class MockDeviceService implements DeviceService {
   Future<void> _updateState(DeviceState Function(DeviceState current) change) {
     final id = _currentId;
     final device = id == null ? null : _find(id);
-    if (id == null || device == null || !device.isOnline) {
+    if (id == null || device == null || !device.canControl) {
       return Future.error(DeviceOfflineException(id));
+    }
+    if (_failNext) {
+      _failNext = false;
+      return _afterDelay(() {
+        if (id == _currentId) _stateController.add(_states[id] ?? const DeviceState.initial());
+      }).then((_) => throw const DeviceCommandException('模拟失败'));
     }
     return _afterDelay(() {
       final next = change(_states[id] ?? const DeviceState.initial());

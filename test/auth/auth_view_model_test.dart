@@ -128,4 +128,27 @@ void main() {
     expect(vm.isSignedIn, isFalse);
     expect(auth.calls.last, 'logout');
   });
+
+  test('L-07 注销账号成功后变成未登录', () async {
+    vm.setAgreed(true);
+    await vm.loginWithApple();
+    final r = await vm.deleteAccount();
+    await Future<void>.delayed(Duration.zero);
+    expect(r.ok, isTrue);
+    expect(vm.isSignedIn, isFalse);
+    expect(vm.isDeleting, isFalse);
+    expect(auth.calls.last, 'delete');
+  });
+
+  test('L-07 注销失败：返回中文提示，登录状态不变', () async {
+    vm.setAgreed(true);
+    await vm.loginWithApple();
+    await Future<void>.delayed(Duration.zero);
+    auth.deleteError = const AuthException('网络连接失败，请检查网络后重试', code: 'network_error');
+    final r = await vm.deleteAccount();
+    expect(r.ok, isFalse);
+    expect(r.message, '网络连接失败，请检查网络后重试');
+    expect(vm.isSignedIn, isTrue);
+    expect(vm.isDeleting, isFalse);
+  });
 }
