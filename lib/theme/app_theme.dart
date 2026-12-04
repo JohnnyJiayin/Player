@@ -31,7 +31,7 @@ abstract final class AppColors {
   /// 次要文字
   static const Color textSecondary = Color(0xFF9E9E9E);
 
-  /// 旋钮当前档位的标签、圆点和光晕（与在线绿点同色）
+  /// 旋钮当前档位的圆点和光晕、旋钮顶面指示线（与在线绿点同色）；档位文字不用绿色
   static const Color knobLabelActive = online;
 
   /// 旋钮未选中档位的标签和圆点：比次要文字暗一档，拉开与当前档位（亮香槟金）的亮度差
