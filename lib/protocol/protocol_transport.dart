@@ -4,7 +4,7 @@ import 'dart:typed_data';
 ///
 /// 真实实现基于 BLE：[write] 写 RX 特征值（Write Without Response），
 /// [incoming] 是 TX 特征值的 Notify。实现方负责在 [incoming] 可用之前先打开 Notify。
-/// 透传 Service / RX / TX 的 UUID 待硬件方提供，所以这里不涉及。
+/// 透传 Service / RX / TX 的 UUID 在 `lib/ble/ble_uuids.dart`，这里不涉及。
 ///
 /// 测试和联调前开发用 [SimulatedDsp]。
 abstract class ProtocolTransport {
