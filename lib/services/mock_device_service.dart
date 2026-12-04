@@ -2,26 +2,30 @@ import 'dart:async';
 
 import '../models/device.dart';
 import '../models/device_state.dart';
-import '../models/gain_level.dart';
+import '../models/output_mode.dart';
 import 'device_history_store.dart';
+import 'device_name_store.dart';
 import 'device_service.dart';
 
 /// 默认内置 2 台在线设备、1 台离线设备；[devices] 可以指定设备列表（例如空列表，演示“没有设备”）。
 /// 每次 set 调用延迟 [responseDelay]（默认 100ms）后通过 Stream 推送新状态，模拟设备回传。
 ///
-/// 和真实设备一致（2026-12-03 与硬件方确认）：每个增益档位各自记一个音量，
-/// 切档后音量变成该档上次的音量；音量 97–100 照常保存和回传。
+/// 和协议 v0.2 一致：输出模式是 L / M / H / LO 之一；增益和音量互相独立，
+/// 切换输出模式不改变音量；音量 0–16 级。设备没有电量和序列号，用系统设备标识区分。
 ///
 /// 历史设备（D-06）：设备被选为当前设备且在线时写入 [history]；
 /// 启动时从 [history] 里补出列表里没有的设备，作为离线设备显示。
+/// 本地名称（D-10）：启动时从 [names] 读出，[renameDevice] 时写入。
 class MockDeviceService implements DeviceService {
   MockDeviceService({
     this.responseDelay = const Duration(milliseconds: 100),
     List<Device>? devices,
     Map<String, DeviceState>? states,
     DeviceHistoryStore? history,
+    DeviceNameStore? names,
     DateTime Function()? clock,
   })  : _history = history ?? InMemoryDeviceHistoryStore(),
+        _names = names ?? InMemoryDeviceNameStore(),
         _clock = clock ?? DateTime.now {
     if (devices != null) {
       _devices
@@ -31,50 +35,33 @@ class MockDeviceService implements DeviceService {
     }
     if (states != null) _states.addAll(states);
     _currentId = _devices.isEmpty ? null : _devices.first.id;
-    ready = _restoreHistory();
+    ready = _restore();
   }
 
   final Duration responseDelay;
   final DeviceHistoryStore _history;
+  final DeviceNameStore _names;
   final DateTime Function() _clock;
 
-  /// 启动时读取历史记录完成。测试里 await 它再断言。
+  /// 启动时读取历史记录和本地名称完成。测试里 await 它再断言。
   late final Future<void> ready;
 
+  /// id 是系统设备标识，这里用 Android 风格的 MAC 地址演示。
   static const defaultDevices = <Device>[
-    Device(
-      id: 'dev-01',
-      name: 'FORMS',
-      serialNumber: 'BTP-2405-0012',
-      isOnline: true,
-      battery: 82,
-    ),
-    Device(
-      id: 'dev-02',
-      name: '便携播放器',
-      serialNumber: 'BTP-2411-0387',
-      isOnline: true,
-      battery: 46,
-    ),
-    Device(
-      id: 'dev-03',
-      name: '书房播放器',
-      serialNumber: 'BTP-2309-0154',
-      isOnline: false,
-      battery: 15,
-    ),
+    Device(id: 'C0:49:EF:00:00:01', name: 'FORMS', isOnline: true),
+    Device(id: 'C0:49:EF:00:00:02', name: '便携播放器', isOnline: true),
+    Device(id: 'C0:49:EF:00:00:03', name: '书房播放器', isOnline: false),
   ];
 
   final List<Device> _devices = [...defaultDevices];
 
   final Map<String, DeviceState> _states = {
-    'dev-01': const DeviceState(gain: GainLevel.mid, volume: 42, isMuted: false),
-    'dev-02': const DeviceState(gain: GainLevel.high, volume: 65, isMuted: false),
-    'dev-03': const DeviceState(gain: GainLevel.low, volume: 30, isMuted: true),
+    'C0:49:EF:00:00:01': const DeviceState.initial(),
+    'C0:49:EF:00:00:02':
+        const DeviceState(outputMode: OutputMode.high, volume: 11, isMuted: false),
+    'C0:49:EF:00:00:03':
+        const DeviceState(outputMode: OutputMode.lineOut, volume: 5, isMuted: true),
   };
-
-  /// 每台设备、每个档位记住的音量。没记过的档位沿用切档前的音量。
-  final Map<String, Map<GainLevel, int>> _gainVolumes = {};
 
   String? _currentId;
 
@@ -115,23 +102,30 @@ class MockDeviceService implements DeviceService {
     });
   }
 
+  /// 增益和音量互相独立：只改输出模式。
   @override
-  Future<void> setGain(GainLevel gain) => _updateState((id, s) {
-        final saved = _volumesOf(id);
-        saved[s.gain] = s.volume;
-        return s.copyWith(gain: gain, volume: saved[gain] ?? s.volume);
-      });
+  Future<void> setOutputMode(OutputMode mode) =>
+      _updateState((s) => s.copyWith(outputMode: mode));
 
   @override
-  Future<void> setVolume(int volume) => _updateState((id, s) {
-        final v = volume.clamp(0, 100);
-        _volumesOf(id)[s.gain] = v;
-        return s.copyWith(volume: v);
-      });
+  Future<void> setVolume(int volume) => _updateState(
+      (s) => s.copyWith(volume: volume.clamp(0, DeviceState.maxVolume)));
 
   @override
   Future<void> setMuted(bool muted) =>
-      _updateState((_, s) => s.copyWith(isMuted: muted));
+      _updateState((s) => s.copyWith(isMuted: muted));
+
+  @override
+  Future<void> renameDevice(String deviceId, String? localName) async {
+    final name = localName?.trim();
+    final value = name == null || name.isEmpty ? null : name;
+    final i = _devices.indexWhere((d) => d.id == deviceId);
+    if (i < 0) throw ArgumentError.value(deviceId, 'deviceId', '未知设备');
+    _devices[i] = _devices[i].copyWith(localName: () => value);
+    _devicesController.add(devices);
+    if (deviceId == _currentId) _currentController.add(currentDevice);
+    await _names.save(deviceId, value);
+  }
 
   @override
   void dispose() {
@@ -145,25 +139,28 @@ class MockDeviceService implements DeviceService {
     _stateController.close();
   }
 
-  /// 读取历史：列表里没有的设备补成离线设备；当前设备在线就记一次“最近使用”。
-  Future<void> _restoreHistory() async {
+  /// 启动时：列表里没有的历史设备补成离线设备，套上本地名称；当前设备在线就记一次“最近使用”。
+  Future<void> _restore() async {
     final entries = await _history.load();
+    final names = await _names.load();
     if (_disposed) return;
-    final known = {for (final d in _devices) d.serialNumber};
+    final known = {for (final d in _devices) d.id};
     final restored = [
       for (final e in entries)
-        if (!known.contains(e.serialNumber))
-          Device(
-            id: 'history-${e.serialNumber}',
-            name: e.name,
-            serialNumber: e.serialNumber,
-            isOnline: false,
-            battery: 0,
-          ),
+        if (!known.contains(e.deviceId))
+          Device(id: e.deviceId, name: e.name, isOnline: false),
     ];
-    if (restored.isNotEmpty) {
-      _devices.addAll(restored);
-      _currentId ??= restored.first.id;
+    _devices.addAll(restored);
+    var renamed = false;
+    for (var i = 0; i < _devices.length; i++) {
+      final localName = names[_devices[i].id];
+      if (localName != null) {
+        _devices[i] = _devices[i].copyWith(localName: () => localName);
+        renamed = true;
+      }
+    }
+    if (restored.isNotEmpty || renamed) {
+      _currentId ??= restored.isEmpty ? null : restored.first.id;
       _devicesController.add(devices);
       _currentController.add(currentDevice);
     }
@@ -175,14 +172,11 @@ class MockDeviceService implements DeviceService {
     final d = currentDevice;
     if (d == null || !d.isOnline) return;
     await _history.upsert(DeviceHistoryEntry(
-      serialNumber: d.serialNumber,
+      deviceId: d.id,
       name: d.name,
       lastUsedAt: _clock(),
     ));
   }
-
-  Map<GainLevel, int> _volumesOf(String id) =>
-      _gainVolumes.putIfAbsent(id, () => {});
 
   Device? _find(String id) {
     for (final d in _devices) {
@@ -191,16 +185,15 @@ class MockDeviceService implements DeviceService {
     return null;
   }
 
-  /// [change] 拿到的是发起调用时的设备 id，不受延迟期间切换设备的影响。
-  Future<void> _updateState(
-      DeviceState Function(String id, DeviceState current) change) {
+  /// 改的是发起调用时的那台设备，不受延迟期间切换设备的影响。
+  Future<void> _updateState(DeviceState Function(DeviceState current) change) {
     final id = _currentId;
     final device = id == null ? null : _find(id);
     if (id == null || device == null || !device.isOnline) {
       return Future.error(DeviceOfflineException(id));
     }
     return _afterDelay(() {
-      final next = change(id, _states[id] ?? const DeviceState.initial());
+      final next = change(_states[id] ?? const DeviceState.initial());
       _states[id] = next;
       // 回传期间如果已经切换了设备，就不推送给界面。
       if (id == _currentId) _stateController.add(next);

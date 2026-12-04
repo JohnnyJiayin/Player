@@ -4,12 +4,12 @@ import 'package:flutter/foundation.dart';
 
 import '../models/device.dart';
 import '../models/device_state.dart';
-import '../models/gain_level.dart';
+import '../models/output_mode.dart';
 import '../services/device_service.dart';
 
 /// 控制主页的状态。只依赖抽象的 [DeviceService]。
 ///
-/// 界面上显示的增益、静音和音量数值，一律来自 Service 推送的 [state]。
+/// 界面上显示的输出模式、静音和音量数值，一律来自 Service 推送的 [state]。
 /// 唯一的例外是音量滑块的圆点：拖动时它必须跟着手指走，
 /// 所以拖动中和"等待设备回传最终值"的这段时间里，用 [sliderVolume] 显示手指位置。
 class DeviceViewModel extends ChangeNotifier {
@@ -30,6 +30,10 @@ class DeviceViewModel extends ChangeNotifier {
   /// 松手后等待设备回传的最长时间，超时后滑块回到 Service 的值。
   static const _pendingVolumeTimeout = Duration(milliseconds: 800);
 
+  /// 从低增益切到高增益时的提示（PRD C-02），显示 [highGainHintDuration] 后消失。
+  static const highGainHint = '已切换到高增益，声音会变大';
+  static const highGainHintDuration = Duration(seconds: 2);
+
   final DeviceService _service;
   final List<StreamSubscription<Object?>> _subscriptions = [];
 
@@ -43,6 +47,12 @@ class DeviceViewModel extends ChangeNotifier {
   Timer? _throttleTimer;
   int? _queuedVolume;
   int? _lastSentVolume;
+
+  /// 用户在 App 里调高增益、正在等设备回传的目标档位。回传到这一档时才提示。
+  OutputMode? _pendingHighGain;
+
+  bool _showHighGainHint = false;
+  Timer? _highGainHintTimer;
 
   /// 设备列表：在线在前，离线在后，组内保持原顺序。
   List<Device> get devices {
@@ -62,8 +72,11 @@ class DeviceViewModel extends ChangeNotifier {
   bool get hasNoOnlineDevice => !_devices.any((d) => d.isOnline);
 
   DeviceState get state => _state;
-  GainLevel get gain => _state.gain;
+  OutputMode get outputMode => _state.outputMode;
   bool get isMuted => _state.isMuted;
+
+  /// 是否显示 [highGainHint]。
+  bool get showHighGainHint => _showHighGainHint;
 
   /// 设备回传的音量，用来显示数值。
   int get volume => _state.volume;
@@ -81,11 +94,27 @@ class DeviceViewModel extends ChangeNotifier {
     await _guard(_service.selectDevice(deviceId));
   }
 
-  // ---------------------------------------------------------------- 增益 / 静音
+  /// 设置本地名称（D-10）；[name] 为空白时清除，恢复显示蓝牙名称。
+  Future<void> renameDevice(String deviceId, String name) async {
+    final trimmed = name.trim();
+    await _guard(
+        _service.renameDevice(deviceId, trimmed.isEmpty ? null : trimmed));
+  }
 
-  void setGain(GainLevel gain) {
+  // ---------------------------------------------------------------- 输出模式 / 静音
+
+  /// 旋钮转到某一档：L / M / H 是增益模式，LO 是 LO 输出（PRD C-02）。
+  ///
+  /// 只有在这里把增益调高（L→M、M→H、L→H）才会提示 [highGainHint]；
+  /// 转到 LO、从 LO 转回、设备按键引起的变化（NOTIFY_STATE）、切换设备都不提示。
+  Future<void> setOutputMode(OutputMode mode) async {
     if (!isOnline) return;
-    _guard(_service.setGain(gain));
+    final from = _state.outputMode;
+    final raisesGain = from.isGain && mode.isGain && mode.index > from.index;
+    _pendingHighGain = raisesGain ? mode : null;
+    final ok = await _guard(_service.setOutputMode(mode));
+    // 调用失败（离线、超时）就不再等回传；成功时由下一次状态推送决定是否提示。
+    if (!ok && _pendingHighGain == mode) _pendingHighGain = null;
   }
 
   void setMuted(bool muted) {
@@ -164,7 +193,8 @@ class DeviceViewModel extends ChangeNotifier {
     _guard(_service.setVolume(v));
   }
 
-  int _toVolume(double value) => value.round().clamp(0, 100);
+  int _toVolume(double value) =>
+      value.round().clamp(0, DeviceState.maxVolume);
 
   void _resetVolumeInteraction() {
     _cancelThrottle();
@@ -183,7 +213,11 @@ class DeviceViewModel extends ChangeNotifier {
   }
 
   void _onCurrentDevice(Device? device) {
-    if (device?.id != _current?.id) _resetVolumeInteraction();
+    if (device?.id != _current?.id) {
+      _resetVolumeInteraction();
+      _pendingHighGain = null;
+      _hideHighGainHint();
+    }
     _current = device;
     if (!isOnline) _resetVolumeInteraction();
     notifyListeners();
@@ -191,6 +225,10 @@ class DeviceViewModel extends ChangeNotifier {
 
   void _onState(DeviceState state) {
     _state = state;
+    // 用户调高增益后的下一次回传：回到的正是目标档位才提示。
+    final pending = _pendingHighGain;
+    _pendingHighGain = null;
+    if (pending != null && state.outputMode == pending) _flashHighGainHint();
     if (!_isDraggingVolume && _pendingVolume == state.volume) {
       _pendingVolume = null;
       _pendingVolumeTimer?.cancel();
@@ -199,14 +237,32 @@ class DeviceViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _guard(Future<void> call) async {
+  void _flashHighGainHint() {
+    _showHighGainHint = true;
+    _highGainHintTimer?.cancel();
+    _highGainHintTimer = Timer(highGainHintDuration, () {
+      _showHighGainHint = false;
+      notifyListeners();
+    });
+  }
+
+  void _hideHighGainHint() {
+    _highGainHintTimer?.cancel();
+    _highGainHintTimer = null;
+    _showHighGainHint = false;
+  }
+
+  /// 吞掉 Service 调用的异常，返回是否成功。
+  Future<bool> _guard(Future<void> call) async {
     try {
       await call;
+      return true;
     } on DeviceOfflineException catch (e) {
       debugPrint('Device offline: $e');
     } catch (e, st) {
       debugPrint('DeviceService call failed: $e\n$st');
     }
+    return false;
   }
 
   @override
@@ -216,6 +272,7 @@ class DeviceViewModel extends ChangeNotifier {
     }
     _cancelThrottle();
     _pendingVolumeTimer?.cancel();
+    _highGainHintTimer?.cancel();
     super.dispose();
   }
 }

@@ -1,6 +1,10 @@
-import 'package:bt_remote/models/gain_level.dart';
+import 'package:bt_remote/models/output_mode.dart';
+import 'package:bt_remote/services/device_name_store.dart';
 import 'package:bt_remote/services/mock_device_service.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+const dev1 = 'C0:49:EF:00:00:01';
+const dev2 = 'C0:49:EF:00:00:02';
 
 void main() {
   late MockDeviceService service;
@@ -8,28 +12,50 @@ void main() {
   setUp(() => service = MockDeviceService(responseDelay: Duration.zero));
   tearDown(() => service.dispose());
 
-  test('每个增益档位各记一个音量，切回来恢复该档的音量', () async {
-    // dev-01 初始：M 档、音量 42
-    await service.setGain(GainLevel.high);
-    expect(service.state.volume, 42, reason: '没记过的档位沿用切档前的音量');
-    await service.setVolume(70);
-    await service.setGain(GainLevel.mid);
-    expect(service.state.volume, 42);
-    await service.setGain(GainLevel.high);
-    expect(service.state.volume, 70);
+  test('初始音量 8；切换输出模式不改变音量', () async {
+    expect(service.state.volume, 8);
+    await service.setVolume(11);
+    await service.setOutputMode(OutputMode.high);
+    expect(service.state.outputMode, OutputMode.high);
+    expect(service.state.volume, 11);
+    await service.setOutputMode(OutputMode.lineOut);
+    expect(service.state.volume, 11);
   });
 
-  test('音量 97–100 照常保存和回传', () async {
+  test('音量限制在 0–16 级', () async {
     await service.setVolume(99);
-    expect(service.state.volume, 99);
+    expect(service.state.volume, 16);
+    await service.setVolume(-1);
+    expect(service.state.volume, 0);
   });
 
-  test('各设备的档位音量互不影响', () async {
-    await service.setGain(GainLevel.high);
-    await service.setVolume(90);
-    await service.selectDevice('dev-02'); // H 档、音量 65
-    await service.setGain(GainLevel.low);
-    await service.setGain(GainLevel.high);
-    expect(service.state.volume, 65);
+  test('各设备的状态互不影响', () async {
+    await service.setOutputMode(OutputMode.lineOut);
+    await service.selectDevice(dev2); // H、音量 11
+    expect(service.state.outputMode, OutputMode.high);
+    expect(service.state.volume, 11);
+  });
+
+  test('重命名：列表和当前设备优先显示本地名称，清空后恢复蓝牙名称，并写入存储', () async {
+    final names = InMemoryDeviceNameStore();
+    final s = MockDeviceService(names: names);
+    await s.ready;
+
+    await s.renameDevice(dev1, '  客厅  ');
+    expect(s.currentDevice?.displayName, '客厅');
+    expect(s.devices.first.name, 'FORMS');
+    expect(await names.load(), {dev1: '客厅'});
+
+    await s.renameDevice(dev1, '');
+    expect(s.currentDevice?.displayName, 'FORMS');
+    expect(await names.load(), isEmpty);
+    s.dispose();
+  });
+
+  test('启动时从存储读出本地名称', () async {
+    final s = MockDeviceService(names: InMemoryDeviceNameStore({dev2: '卧室'}));
+    await s.ready;
+    expect(s.devices.firstWhere((d) => d.id == dev2).displayName, '卧室');
+    s.dispose();
   });
 }

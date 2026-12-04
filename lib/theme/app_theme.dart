@@ -55,18 +55,6 @@ abstract final class AppColors {
   /// 音量刻度窗背景
   static const Color dialWindow = Color(0xFF181818);
 
-  /// 刻度窗短刻度 / 中刻度
-  static const Color tickMinor = Color(0xFF747474);
-
-  /// 刻度窗长刻度（每 10）
-  static const Color tickMajor = Color(0xFFC8C8C8);
-
-  /// 音量正常（不超过警戒值）时刻度窗指针和音量数字的颜色
-  static const Color volumeNormal = online;
-
-  /// 音量过高（超过警戒值）时刻度窗指针和音量数字的颜色
-  static const Color volumeWarning = error;
-
   /// 刻度窗底部基线
   static const Color dialBaseline = Color(0xFF555555);
 

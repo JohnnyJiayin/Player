@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../models/gain_level.dart';
+import '../models/output_mode.dart';
 import '../theme/app_theme.dart';
 import '../viewmodels/auth_view_model.dart';
 import '../viewmodels/chat_view_model.dart';
@@ -22,8 +22,17 @@ import 'login_page.dart';
 class HomePage extends StatelessWidget {
   const HomePage({super.key});
 
-  static final List<String> _gainLabels = [
-    for (final g in GainLevel.values) g.label,
+  /// 旋钮四档 L / M / H / LO（PRD C-02），顺序和 [OutputMode.values] 一致。
+  static final List<String> _knobLabels = [
+    for (final m in OutputMode.values) m.label,
+  ];
+
+  /// L、M、H 等间距；H 和 LO 之间多留一段空隙，弧上画分隔线。
+  static const List<double> _knobAngles = [-60, -30, 0, 50];
+
+  static const List<GainKnobGroup> _knobGroups = [
+    GainKnobGroup('GAIN', first: 0, last: 2),
+    GainKnobGroup('LO', first: 3, last: 3),
   ];
 
   @override
@@ -92,16 +101,23 @@ class HomePage extends StatelessWidget {
                             isOffline: offline,
                             child: GainKnob(
                               size: size,
-                              labels: _gainLabels,
-                              selectedIndex: vm.gain.index,
+                              labels: _knobLabels,
+                              angles: _knobAngles,
+                              groups: _knobGroups,
+                              selectedIndex: vm.outputMode.index,
                               enabled: !offline,
                               onChanged: (i) =>
-                                  vm.setGain(GainLevel.values[i]),
+                                  vm.setOutputMode(OutputMode.values[i]),
                             ),
                           ),
                         );
                       },
                     ),
+                  ),
+                  // 旋钮下方：从低增益切到高增益时提示 2 秒。
+                  _StatusLine(
+                    text: vm.showHighGainHint ? DeviceViewModel.highGainHint : null,
+                    color: AppColors.gold,
                   ),
                   OfflineGuard(
                     isOffline: offline,
@@ -155,6 +171,37 @@ class _SectionLabel extends StatelessWidget {
             color: enabled ? AppColors.textSecondary : AppColors.disabled,
             letterSpacing: 4,
           ),
+    );
+  }
+}
+
+/// 固定高度的一行提示文字；[text] 为 null 时留空，出现和消失带淡入淡出，不挤动旋钮。
+class _StatusLine extends StatelessWidget {
+  const _StatusLine({required this.text, required this.color});
+
+  final String? text;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = text;
+    return SizedBox(
+      height: 22,
+      child: Center(
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 200),
+          child: t == null
+              ? const SizedBox.shrink()
+              : Text(
+                  t,
+                  key: ValueKey(t),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: color,
+                        letterSpacing: 1,
+                      ),
+                ),
+        ),
+      ),
     );
   }
 }

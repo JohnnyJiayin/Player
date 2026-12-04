@@ -1,4 +1,4 @@
-/// 《播放器遥控 BLE 控制协议 v0.1（草案）》里的常量。
+/// 《播放器遥控 BLE 控制协议 v0.2（草案）》里的常量。
 ///
 /// 改协议时先改文档，再改这里；两边的编号（第 N 节）保持一致。
 abstract final class Protocol {
@@ -30,47 +30,50 @@ abstract final class Protocol {
   /// 状态码 04（设备忙）时，200ms 后自动重发一次（第 7.1 节）。
   static const busyRetryDelay = Duration(milliseconds: 200);
 
-  /// 音量取值 0–100（第 5 节）。
-  static const maxVolume = 100;
+  /// 透传 Service（第 2 节，2026-12-03 用 nRF Connect 确认）。
+  ///
+  /// FFE0 是很多蓝牙模块通用的 UUID，只凭它不能认定是我方设备：
+  /// 先按蓝牙名称 [deviceName] 筛选，再用 GET_DEVICE_INFO 确认型号。
+  static const serviceUuid = '0000FFE0-0000-1000-8000-00805F9B34FB';
 
-  /// 实际起作用的最大音量：软件 96 级，DSP 换算到硬件 16 级（每 6 级对应硬件 1 级）。
-  /// 97–100 照常下发、保存和回传，只用于显示，输出和 96 相同（Q4，2026-12-03 确认）。
-  static const maxEffectiveVolume = 96;
+  /// RX（模块接收）：App 写入，Write Without Response。
+  static const rxUuid = '0000FFE2-0000-1000-8000-00805F9B34FB';
 
-  /// 硬件音量级数。
-  static const hardwareVolumeLevels = 16;
+  /// TX（模块发送）：设备通知，Notify。
+  static const txUuid = '0000FFE1-0000-1000-8000-00805F9B34FB';
 
-  /// 序列号最长 12 字节（数据 13 字节 − 1 字节状态码）。
-  static const maxSerialLength = maxPayloadLength - 1;
+  /// 我方设备的蓝牙名称，用于先按名称筛选（第 2 节、PRD D-01）。
+  static const deviceName = 'FORMS';
+
+  /// 音量取值 0–16（`00`–`10`），直接对应硬件音量级数（第 5 节，Q4）。
+  ///
+  /// 0 是否代表无声、取值是不是 1–16，还在等硬件方确认（第 9 节）。
+  static const maxVolume = 16;
 }
 
 /// 指令码（第 4 节）。
 abstract final class Cmd {
   static const getDeviceInfo = 0x01;
-  static const getSerial = 0x02;
   static const getState = 0x03;
   static const setGain = 0x10;
   static const setVolume = 0x11;
   static const setMute = 0x12;
   static const notifyState = 0x40;
-  static const notifyBattery = 0x41;
 
   /// 设备收到无法解析的帧时回的错误帧（第 7.1 节）。
   static const error = 0xFF;
 
   static int responseOf(int requestCmd) => requestCmd | Protocol.responseFlag;
 
-  static bool isNotify(int cmd) => cmd == notifyState || cmd == notifyBattery;
+  static bool isNotify(int cmd) => cmd == notifyState;
 
   static String name(int cmd) => switch (cmd) {
         getDeviceInfo => 'GET_DEVICE_INFO',
-        getSerial => 'GET_SERIAL',
         getState => 'GET_STATE',
         setGain => 'SET_GAIN',
         setVolume => 'SET_VOLUME',
         setMute => 'SET_MUTE',
         notifyState => 'NOTIFY_STATE',
-        notifyBattery => 'NOTIFY_BATTERY',
         error => 'ERROR',
         _ when cmd & Protocol.responseFlag != 0 =>
           '${name(cmd & ~Protocol.responseFlag)}_ACK',
