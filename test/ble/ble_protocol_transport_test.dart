@@ -17,10 +17,20 @@ void main() {
   setUp(() => central = FakeBleCentral());
   tearDown(() => central.dispose());
 
-  test('UUID 没到之前读取会抛错，提示见 #2 Q8', () {
-    expect(() => BleUuids.service, throwsA(isA<UnimplementedError>()));
-    expect(() => BleServiceIds.transparent(),
-        throwsA(isA<UnimplementedError>().having((e) => e.message, 'message', contains('#2 Q8'))));
+  test('透传 UUID 是硬件方给的 FFE0 / FFE2 / FFE1（协议 v0.2 第 2 节）', () {
+    expect(BleServiceIds.transparent.service, '0000FFE0-0000-1000-8000-00805F9B34FB');
+    expect(BleServiceIds.transparent.rx, '0000FFE2-0000-1000-8000-00805F9B34FB');
+    expect(BleServiceIds.transparent.tx, '0000FFE1-0000-1000-8000-00805F9B34FB');
+  });
+
+  test('不传 ids 时用硬件方的透传 UUID 订阅 TX、写 RX', () async {
+    final t = await BleProtocolTransport.open(central, 'dev-1');
+    final client = ProtocolClient(t, timeout: const Duration(milliseconds: 300));
+    await client.getDeviceInfo();
+
+    expect(central.calls, containsAll(['listen:${BleUuids.tx}', 'notify:${BleUuids.tx}:true', 'write:${BleUuids.rx}']));
+    await client.close();
+    await t.close();
   });
 
   test('建立连接：连接 → 发现服务 → 先订阅并打开 TX 通知，之后才写 RX', () async {

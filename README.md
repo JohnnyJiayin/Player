@@ -72,7 +72,7 @@ CI（`.github/workflows/`）：`flutter.yml` 跑 `flutter analyze`、`flutter te
 
 | 文件 | 内容 |
 | --- | --- |
-| `ble_uuids.dart` | 透传 Service / RX / TX 的 UUID。硬件方还没给（#2 Q8），读取会抛“UUID 待硬件方提供，见 #2 Q8” |
+| `ble_uuids.dart` | 透传 Service / RX / TX 的 UUID（协议 v0.2 第 2 节）：Service `FFE0`，RX 写 `FFE2`，TX 通知 `FFE1` |
 | `ble_central.dart` | `BleCentral` 抽象：蓝牙状态、系统已连接设备、连接/断开事件、发现服务、Notify、Write Without Response |
 | `flutter_blue_plus_central.dart` | `BleCentral` 的真实实现，整个 App 只有这个文件 import flutter_blue_plus |
 | `ble_protocol_transport.dart` | `ProtocolTransport` 的 BLE 实现：连接 → 发现服务 → 先打开 TX 通知 → 之后才写 RX；断开后再写抛 `BleDisconnectedException` |

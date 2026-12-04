@@ -23,14 +23,14 @@ class BleProtocolTransport implements ProtocolTransport {
 
   /// 连上 [deviceId] 并准备好收发。失败时会断开连接再抛出。
   ///
-  /// [ids] 不传时用 [BleServiceIds.transparent]（UUID 到之前会抛 [UnimplementedError]）。
+  /// [ids] 不传时用 [BleServiceIds.transparent]（硬件方给的透传 UUID）。
   static Future<BleProtocolTransport> open(
     BleCentral central,
     String deviceId, {
     BleServiceIds? ids,
     Duration connectTimeout = const Duration(seconds: 15),
   }) async {
-    final t = BleProtocolTransport._(central, deviceId, ids ?? BleServiceIds.transparent());
+    final t = BleProtocolTransport._(central, deviceId, ids ?? BleServiceIds.transparent);
     try {
       await t._open(connectTimeout);
     } catch (_) {
