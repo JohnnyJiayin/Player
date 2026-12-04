@@ -1,8 +1,9 @@
 name: Server
 
+# 所有 PR（不限目标分支）都跑；合并进 main 之后再跑一次。
 on:
   push:
-    branches: [main, sprint-1]
+    branches: [main]
   pull_request:
 
 defaults:

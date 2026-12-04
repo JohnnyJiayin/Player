@@ -1,8 +1,9 @@
 name: Flutter
 
+# 所有 PR（不限目标分支）都跑；合并进 main 之后再跑一次。
 on:
   push:
-    branches: [main, sprint-1]
+    branches: [main]
   pull_request:
 
 jobs:
@@ -16,7 +17,7 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
-      # 现有 17 条 info 是 material.dart 弃用提示（本 Sprint 不处理），warning / error 仍然会失败。
+      # 现有的 info 都是 material.dart 弃用提示（暂不处理），warning / error 仍然会失败。
       - run: flutter analyze --no-fatal-infos
       - run: flutter test
 
