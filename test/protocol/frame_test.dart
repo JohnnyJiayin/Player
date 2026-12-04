@@ -1,4 +1,3 @@
-import 'package:bt_remote/models/device_state.dart';
 import 'package:bt_remote/models/output_mode.dart';
 import 'package:bt_remote/protocol/crc8.dart';
 import 'package:bt_remote/protocol/frame.dart';
@@ -65,8 +64,8 @@ void main() {
       final f = Frame.decode(bytes(docVectors['5.2 GET_STATE 应答']!));
       expect(f.payload, hasLength(4));
       expect(
-        StateCodec.decode(f.payload.sublist(1)),
-        const DeviceState(outputMode: OutputMode.mid, volume: 8, isMuted: false),
+        DeviceStatus.decode(f.payload.sublist(1)),
+        const DeviceStatus(outputMode: OutputMode.mid, volume: 8, isMuted: false),
       );
     });
 
@@ -80,8 +79,8 @@ void main() {
       final f = Frame.decode(bytes(docVectors['6.1 NOTIFY_STATE']!));
       expect(f.isNotify, isTrue);
       final n = DeviceNotification.decode(f.cmd, f.payload) as StateChanged;
-      expect(n.state,
-          const DeviceState(outputMode: OutputMode.lineOut, volume: 10, isMuted: false));
+      expect(n.status,
+          const DeviceStatus(outputMode: OutputMode.lineOut, volume: 10, isMuted: false));
     });
   });
 
@@ -166,24 +165,24 @@ void main() {
     });
 
     test('音量 0–16 级：00 和 10（16）都合法，11（17）报错', () {
-      expect(StateCodec.decode([0, 0x00, 0]).volume, 0);
-      expect(StateCodec.decode([0, 0x10, 0]).volume, 16);
-      expect(() => StateCodec.decode([0, 0x11, 0]), throwsFormatException);
+      expect(DeviceStatus.decode([0, 0x00, 0]).volume, 0);
+      expect(DeviceStatus.decode([0, 0x10, 0]).volume, 16);
+      expect(() => DeviceStatus.decode([0, 0x11, 0]), throwsFormatException);
       expect(VolumeCodec.decode([0x10]), 16);
       expect(() => VolumeCodec.decode([0x11]), throwsFormatException);
     });
 
-    test('DeviceState 编码后再解码不变', () {
-      const s = DeviceState(outputMode: OutputMode.lineOut, volume: 16, isMuted: true);
-      expect(StateCodec.encode(s), [0x03, 0x10, 0x01]);
-      expect(StateCodec.decode(StateCodec.encode(s)), s);
+    test('DeviceStatus 编码后再解码不变', () {
+      const s = DeviceStatus(outputMode: OutputMode.lineOut, volume: 16, isMuted: true);
+      expect(s.encode(), [0x03, 0x10, 0x01]);
+      expect(DeviceStatus.decode(s.encode()), s);
     });
 
     test('越界取值和长度不对报 FormatException', () {
-      expect(() => StateCodec.decode([0, 8, 2]), throwsFormatException);
-      expect(() => StateCodec.decode([4, 8, 0]), throwsFormatException);
+      expect(() => DeviceStatus.decode([0, 8, 2]), throwsFormatException);
+      expect(() => DeviceStatus.decode([4, 8, 0]), throwsFormatException);
       // v0.1 的 5 字节格式（带电量、充电）不再接受
-      expect(() => StateCodec.decode([0, 8, 0, 85, 0]), throwsFormatException);
+      expect(() => DeviceStatus.decode([0, 8, 0, 85, 0]), throwsFormatException);
       expect(() => GainAckCodec.decode([0x02, 0x08]), throwsFormatException);
       expect(() => MuteCodec.decode([0x02]), throwsFormatException);
     });

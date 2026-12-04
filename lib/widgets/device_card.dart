@@ -42,7 +42,7 @@ class DeviceCard extends StatelessWidget {
             const SizedBox(width: 14),
             Expanded(
               child: Text(
-                d?.displayName ?? '未选择设备',
+                d?.name ?? '未选择设备',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: textTheme.titleMedium?.copyWith(

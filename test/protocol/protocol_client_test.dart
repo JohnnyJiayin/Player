@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:bt_remote/models/device_state.dart';
 import 'package:bt_remote/models/output_mode.dart';
 import 'package:bt_remote/protocol/frame.dart';
 import 'package:bt_remote/protocol/messages.dart';
@@ -41,7 +40,7 @@ void main() {
       final ok = r as HandshakeOk;
       expect(ok.info.model, DeviceModel.forms);
       expect(ok.status,
-          const DeviceState(outputMode: OutputMode.mid, volume: 8, isMuted: false));
+          const DeviceStatus(outputMode: OutputMode.mid, volume: 8, isMuted: false));
       expect(dsp.received.map((f) => f.cmd), [Cmd.getDeviceInfo, Cmd.getState]);
     });
 
@@ -89,13 +88,13 @@ void main() {
       expect(await client.setVolume(12), 12);
       expect(await client.setMute(true), isTrue);
       expect(dsp.status,
-          const DeviceState(outputMode: OutputMode.high, volume: 12, isMuted: true));
+          const DeviceStatus(outputMode: OutputMode.high, volume: 12, isMuted: true));
     });
 
     test('GET_STATE 读到设备当前的输出模式、音量、静音（C-01）', () async {
       dsp.pressButtons(outputMode: OutputMode.lineOut, volume: 3, muted: true);
       expect(await client.getState(),
-          const DeviceState(outputMode: OutputMode.lineOut, volume: 3, isMuted: true));
+          const DeviceStatus(outputMode: OutputMode.lineOut, volume: 3, isMuted: true));
     });
 
     test('静音不改变音量，取消静音后音量不变（5.5）', () async {
@@ -154,7 +153,7 @@ void main() {
       expect(results[0], 10);
       expect(results[1], OutputMode.lineOut);
       expect(results[2], true);
-      expect((results[3] as DeviceState).isMuted, isTrue);
+      expect((results[3] as DeviceStatus).isMuted, isTrue);
       expect(dsp.received.map((f) => f.seq), [1, 2, 3, 4]);
     });
   });
@@ -217,7 +216,7 @@ void main() {
           client.setVolume(6), throwsA(isA<ProtocolTimeoutException>()));
       expect(dsp.status.volume, 6);
       expect(await client.getState(),
-          const DeviceState(outputMode: OutputMode.mid, volume: 6, isMuted: false));
+          const DeviceStatus(outputMode: OutputMode.mid, volume: 6, isMuted: false));
     });
 
     test('设备不认识的指令码：回“指令码 + 0x80”和状态码 02', () async {
@@ -249,15 +248,15 @@ void main() {
       final next = client.notifications.first;
       dsp.pressButtons(outputMode: OutputMode.lineOut, volume: 10);
       final n = await next as StateChanged;
-      expect(n.state,
-          const DeviceState(outputMode: OutputMode.lineOut, volume: 10, isMuted: false));
+      expect(n.status,
+          const DeviceStatus(outputMode: OutputMode.lineOut, volume: 10, isMuted: false));
     });
 
     test('按键切换输出模式：上报里的音量不变（Q2）', () async {
       await client.setVolume(13);
       final next = client.notifications.first;
       dsp.pressButtons(outputMode: OutputMode.high);
-      expect((await next as StateChanged).state.volume, 13);
+      expect((await next as StateChanged).status.volume, 13);
     });
 
     test('v0.1 的电量上报（41）被忽略，不会报错', () async {
@@ -269,7 +268,7 @@ void main() {
       t.push(Frame(seq: 0, cmd: Cmd.notifyState, payload: [0, 2, 0]));
       await Future<void>.delayed(Duration.zero);
       expect(got, hasLength(1));
-      expect((got.single as StateChanged).state.volume, 2);
+      expect((got.single as StateChanged).status.volume, 2);
       await c.close();
     });
 
@@ -317,7 +316,7 @@ void main() {
       final again = connect(dsp);
       final r = await again.handshake() as HandshakeOk;
       expect(r.status,
-          const DeviceState(outputMode: OutputMode.lineOut, volume: 15, isMuted: false));
+          const DeviceStatus(outputMode: OutputMode.lineOut, volume: 15, isMuted: false));
       await again.close();
     });
   });

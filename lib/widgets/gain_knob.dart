@@ -1,6 +1,5 @@
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -24,8 +23,6 @@ class GainKnobStyle {
     this.activeLabel = AppColors.knobLabelActive,
     this.inactiveLabel = AppColors.knobLabelInactive,
     this.track = AppColors.divider,
-    this.separator = AppColors.knobLabelInactive,
-    this.caption = AppColors.textSecondary,
     this.disabled = AppColors.disabled,
     this.shadow = AppColors.shadow,
   });
@@ -60,29 +57,8 @@ class GainKnobStyle {
   /// 档位刻度弧。
   final Color track;
 
-  /// 两组档位之间的分隔线。
-  final Color separator;
-
-  /// 组名小字（如 GAIN、LO）。
-  final Color caption;
-
   final Color disabled;
   final Color shadow;
-}
-
-/// 旋钮上的一组档位，例如 L/M/H 一组（GAIN）、LO 单独一组。
-///
-/// 组名以小字标在这组档位上方的弧外侧；相邻两组之间的弧上画一条短分隔线。
-@immutable
-class GainKnobGroup {
-  const GainKnobGroup(this.label, {required this.first, required this.last})
-      : assert(first <= last);
-
-  final String label;
-
-  /// 这组第一个和最后一个档位的下标（含）。
-  final int first;
-  final int last;
 }
 
 /// 带档位的金属旋钮。
@@ -92,18 +68,19 @@ class GainKnobGroup {
 /// * 点击档位标签直接转到该档位；
 /// * [selectedIndex] 是外部（设备回传）确认过的档位，对应标签高亮。
 ///
-/// 角度约定：0° 指向正上方，顺时针为正。每个档位的角度由 [angles] 给出（从左到右递增），
-/// 档位之间的间隔可以不相等；指针只在第一个和最后一个档位之间转动。
+/// 角度约定：0° 指向正上方，顺时针为正。档位均匀分布在
+/// [minAngle]..[maxAngle] 之间（默认 -105°..105°，偏上半圈，下方留白），
+/// 指针只在这个范围内转动。
 class GainKnob extends StatefulWidget {
   const GainKnob({
     super.key,
     required this.labels,
-    required this.angles,
     required this.selectedIndex,
-    this.groups = const [],
     this.onChanged,
     this.enabled = true,
     this.size = 260,
+    this.minAngle = -105,
+    this.maxAngle = 105,
     this.style = const GainKnobStyle(),
     this.semanticLabel = '增益',
   });
@@ -111,46 +88,43 @@ class GainKnob extends StatefulWidget {
   /// 档位标签，从左到右。至少两个。
   final List<String> labels;
 
-  /// 每个档位的角度（度），和 [labels] 一一对应，严格递增。
-  final List<double> angles;
-
   final int selectedIndex;
-
-  /// 档位分组；为空时不画组名和分隔线。
-  final List<GainKnobGroup> groups;
 
   /// 用户选中新档位时回调（松手吸附或点击标签）。
   final ValueChanged<int>? onChanged;
 
   final bool enabled;
 
-  /// 组件整体边长（含标签和组名）。
+  /// 组件整体边长（含标签）。
   final double size;
 
+  final double minAngle;
+  final double maxAngle;
   final GainKnobStyle style;
   final String semanticLabel;
 
-  /// 离 [angle] 最近的档位下标；超出范围时取两端的档位。
-  static int nearestIndex(double angle, List<double> angles) {
-    var best = 0;
-    for (var i = 1; i < angles.length; i++) {
-      if ((angles[i] - angle).abs() < (angles[best] - angle).abs()) best = i;
-    }
-    return best;
+  /// 第 [index] 个档位对应的角度（度）。
+  static double angleForIndex(
+    int index,
+    int count, {
+    double minAngle = -105,
+    double maxAngle = 105,
+  }) {
+    if (count <= 1) return (minAngle + maxAngle) / 2;
+    return minAngle + (maxAngle - minAngle) * index / (count - 1);
   }
 
-  /// 相邻两组之间分隔线的角度：前一组最后一档和后一组第一档的正中间。
-  static List<double> separatorAngles(
-      List<double> angles, List<GainKnobGroup> groups) {
-    return [
-      for (var i = 0; i + 1 < groups.length; i++)
-        (angles[groups[i].last] + angles[groups[i + 1].first]) / 2,
-    ];
+  /// 离 [angle] 最近的档位。
+  static int nearestIndex(
+    double angle,
+    int count, {
+    double minAngle = -105,
+    double maxAngle = 105,
+  }) {
+    if (count <= 1) return 0;
+    final t = ((angle - minAngle) / (maxAngle - minAngle)).clamp(0.0, 1.0);
+    return (t * (count - 1)).round();
   }
-
-  /// 组名的角度：这组档位角度的正中间。
-  static double groupAngle(List<double> angles, GainKnobGroup group) =>
-      (angles[group.first] + angles[group.last]) / 2;
 
   @override
   State<GainKnob> createState() => _GainKnobState();
@@ -181,15 +155,24 @@ class _GainKnobState extends State<GainKnob>
 
   int get _count => widget.labels.length;
 
-  double _angleOf(int index) => widget.angles[index];
+  double _angleOf(int index) => GainKnob.angleForIndex(
+        index,
+        _count,
+        minAngle: widget.minAngle,
+        maxAngle: widget.maxAngle,
+      );
 
-  int _nearest(double angle) => GainKnob.nearestIndex(angle, widget.angles);
+  int _nearest(double angle) => GainKnob.nearestIndex(
+        angle,
+        _count,
+        minAngle: widget.minAngle,
+        maxAngle: widget.maxAngle,
+      );
 
   @override
   void initState() {
     super.initState();
     assert(widget.labels.length >= 2, 'GainKnob 至少需要两个档位');
-    assert(widget.angles.length == widget.labels.length, '每个档位都要有角度');
     _angle = _targetAngle = _angleOf(_clampedIndex(widget.selectedIndex));
   }
 
@@ -256,7 +239,7 @@ class _GainKnobState extends State<GainKnob>
     if (delta < -180) delta += 360;
 
     setState(() {
-      _angle = (_angle + delta).clamp(widget.angles.first, widget.angles.last);
+      _angle = (_angle + delta).clamp(widget.minAngle, widget.maxAngle);
     });
 
     // 拖过某个档位时轻轻"咔哒"一下，像实体旋钮的定位点。
@@ -300,12 +283,8 @@ class _GainKnobState extends State<GainKnob>
   Widget build(BuildContext context) {
     final size = widget.size;
     final labelBand = size * 0.16;
-    // 有分组时，标签外面再留一圈写组名。
-    final captionBand =
-        widget.groups.isEmpty ? 0.0 : math.max(size * 0.08, _captionFontSize + 6);
-    final plinthRadius = size / 2 - labelBand - captionBand;
+    final plinthRadius = size / 2 - labelBand;
     final labelRadius = plinthRadius + labelBand * 0.62;
-    final captionRadius = plinthRadius + labelBand + captionBand * 0.45;
     final labelBox = Size(labelBand * 1.25, labelBand * 0.8);
     final enabled = widget.enabled;
     final style = widget.style;
@@ -338,10 +317,10 @@ class _GainKnobState extends State<GainKnob>
                 child: CustomPaint(
                   painter: _KnobPainter(
                     angle: _angle,
-                    angles: widget.angles,
-                    separators:
-                        GainKnob.separatorAngles(widget.angles, widget.groups),
+                    count: _count,
                     selectedIndex: selected,
+                    minAngle: widget.minAngle,
+                    maxAngle: widget.maxAngle,
                     plinthRadius: plinthRadius,
                     enabled: enabled,
                     style: style,
@@ -358,53 +337,7 @@ class _GainKnobState extends State<GainKnob>
                 fontSize: size * 0.06,
                 isSelected: i == selected,
               ),
-            for (final g in widget.groups)
-              _positionedCaption(
-                text: g.label,
-                center: _center,
-                radius: captionRadius,
-                angle: GainKnob.groupAngle(widget.angles, g),
-              ),
           ],
-        ),
-      ),
-    );
-  }
-
-  static const _captionFontSize = 11.0;
-
-  /// 组名小字：11pt、字间距 2、次要文字颜色，不响应点击。
-  Widget _positionedCaption({
-    required String text,
-    required Offset center,
-    required double radius,
-    required double angle,
-  }) {
-    const box = Size(64, _captionFontSize + 6);
-    final rad = angle * math.pi / 180;
-    final pos = center + Offset(math.sin(rad), -math.cos(rad)) * radius;
-    return Positioned(
-      left: pos.dx - box.width / 2,
-      top: pos.dy - box.height / 2,
-      width: box.width,
-      height: box.height,
-      child: IgnorePointer(
-        child: ExcludeSemantics(
-          child: Center(
-            child: Text(
-              text,
-              maxLines: 1,
-              softWrap: false,
-              overflow: TextOverflow.visible,
-              textScaler: TextScaler.noScaling,
-              style: TextStyle(
-                color: widget.enabled ? widget.style.caption : widget.style.disabled,
-                fontSize: _captionFontSize,
-                letterSpacing: 2,
-                height: 1,
-              ),
-            ),
-          ),
         ),
       ),
     );
@@ -469,20 +402,20 @@ class _GainKnobState extends State<GainKnob>
 class _KnobPainter extends CustomPainter {
   _KnobPainter({
     required this.angle,
-    required this.angles,
-    required this.separators,
+    required this.count,
     required this.selectedIndex,
+    required this.minAngle,
+    required this.maxAngle,
     required this.plinthRadius,
     required this.enabled,
     required this.style,
   });
 
   final double angle;
-  final List<double> angles;
-
-  /// 分隔线的角度（两组档位之间）。
-  final List<double> separators;
+  final int count;
   final int selectedIndex;
+  final double minAngle;
+  final double maxAngle;
   final double plinthRadius;
   final bool enabled;
   final GainKnobStyle style;
@@ -525,14 +458,14 @@ class _KnobPainter extends CustomPainter {
     _paintIndicator(canvas, c, faceR);
   }
 
-  /// 档位刻度弧 + 分组之间的短分隔线 + 每个档位的小圆点；当前档位的点是"指示灯"。
+  /// 档位刻度弧 + 每个档位的小圆点；当前档位的点是香槟金"指示灯"。
   void _paintTrack(Canvas canvas, Offset c, double r) {
     final rect = Rect.fromCircle(center: c, radius: r);
-    final start = _canvasRad(angles.first);
+    final start = _canvasRad(minAngle);
     canvas.drawArc(
       rect,
       start,
-      _canvasRad(angles.last) - start,
+      _canvasRad(maxAngle) - start,
       false,
       Paint()
         ..style = PaintingStyle.stroke
@@ -541,16 +474,12 @@ class _KnobPainter extends CustomPainter {
         ..color = style.track,
     );
 
-    final separatorPaint = Paint()
-      ..strokeWidth = 1.4
-      ..strokeCap = StrokeCap.round
-      ..color = enabled ? style.separator : style.disabled;
-    for (final a in separators) {
-      canvas.drawLine(_polar(c, a, r - 6), _polar(c, a, r + 6), separatorPaint);
-    }
-
-    for (var i = 0; i < angles.length; i++) {
-      final p = _polar(c, angles[i], r);
+    for (var i = 0; i < count; i++) {
+      final p = _polar(
+        c,
+        GainKnob.angleForIndex(i, count, minAngle: minAngle, maxAngle: maxAngle),
+        r,
+      );
       final isSelected = i == selectedIndex;
       if (isSelected && enabled) {
         canvas.drawCircle(
@@ -834,9 +763,10 @@ class _KnobPainter extends CustomPainter {
   @override
   bool shouldRepaint(_KnobPainter old) =>
       old.angle != angle ||
-      !listEquals(old.angles, angles) ||
-      !listEquals(old.separators, separators) ||
+      old.count != count ||
       old.selectedIndex != selectedIndex ||
+      old.minAngle != minAngle ||
+      old.maxAngle != maxAngle ||
       old.plinthRadius != plinthRadius ||
       old.enabled != enabled ||
       old.style != style;

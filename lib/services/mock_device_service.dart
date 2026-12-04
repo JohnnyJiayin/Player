@@ -6,12 +6,16 @@ import '../models/output_mode.dart';
 import 'device_history_store.dart';
 import 'device_name_store.dart';
 import 'device_service.dart';
+import 'volume_scale.dart';
 
 /// 默认内置 2 台在线设备、1 台离线设备；[devices] 可以指定设备列表（例如空列表，演示“没有设备”）。
 /// 每次 set 调用延迟 [responseDelay]（默认 100ms）后通过 Stream 推送新状态，模拟设备回传。
 ///
 /// 和协议 v0.2 一致：输出模式是 L / M / H / LO 之一；增益和音量互相独立，
-/// 切换输出模式不改变音量；音量 0–16 级。设备没有电量和序列号，用系统设备标识区分。
+/// 切换输出模式不改变音量；设备没有电量和序列号，用系统设备标识区分。
+///
+/// 音量：界面是 0–100，“设备”里存的是硬件级数 0–16，按 [VolumeScale] 换算，
+/// 和以后真实的 BLE Service 一样。97–100 能调，但级数和 96 相同（声音不变）。
 ///
 /// 历史设备（D-06）：设备被选为当前设备且在线时写入 [history]；
 /// 启动时从 [history] 里补出列表里没有的设备，作为离线设备显示。
@@ -56,12 +60,21 @@ class MockDeviceService implements DeviceService {
   final List<Device> _devices = [...defaultDevices];
 
   final Map<String, DeviceState> _states = {
-    'C0:49:EF:00:00:01': const DeviceState.initial(),
+    'C0:49:EF:00:00:01':
+        const DeviceState(outputMode: OutputMode.mid, volume: 42, isMuted: false),
     'C0:49:EF:00:00:02':
-        const DeviceState(outputMode: OutputMode.high, volume: 11, isMuted: false),
+        const DeviceState(outputMode: OutputMode.high, volume: 65, isMuted: false),
     'C0:49:EF:00:00:03':
-        const DeviceState(outputMode: OutputMode.lineOut, volume: 5, isMuted: true),
+        const DeviceState(outputMode: OutputMode.low, volume: 30, isMuted: true),
   };
+
+  /// 每台“设备”实际的硬件音量级数 0–16。
+  final Map<String, int> _levels = {};
+
+  /// 某台设备当前的硬件音量级数（测试用）。
+  int levelOf(String deviceId) =>
+      _levels[deviceId] ??
+      VolumeScale.toLevel((_states[deviceId] ?? const DeviceState.initial()).volume);
 
   String? _currentId;
 
@@ -107,9 +120,28 @@ class MockDeviceService implements DeviceService {
   Future<void> setOutputMode(OutputMode mode) =>
       _updateState((s) => s.copyWith(outputMode: mode));
 
+  /// 界面音量换成级数下发，设备回传级数后再换回界面音量。
   @override
-  Future<void> setVolume(int volume) => _updateState(
-      (s) => s.copyWith(volume: volume.clamp(0, DeviceState.maxVolume)));
+  Future<void> setVolume(int volume) {
+    final id = _currentId;
+    return _updateState((s) {
+      final ui = volume.clamp(0, VolumeScale.uiMax);
+      final level = VolumeScale.toLevel(ui);
+      if (id != null) _levels[id] = level;
+      return s.copyWith(volume: VolumeScale.toUi(level, current: ui));
+    });
+  }
+
+  /// 模拟设备上的物理按键把音量调到 [level] 级（NOTIFY_STATE）：界面显示 级数 × 6。
+  void pressVolumeButton(int level) {
+    final id = _currentId;
+    if (id == null) return;
+    final s = _states[id] ?? const DeviceState.initial();
+    _levels[id] = level.clamp(0, VolumeScale.maxLevel);
+    final next = s.copyWith(volume: VolumeScale.toUi(level, current: s.volume));
+    _states[id] = next;
+    _stateController.add(next);
+  }
 
   @override
   Future<void> setMuted(bool muted) =>

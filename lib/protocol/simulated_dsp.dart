@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:typed_data';
 
-import '../models/device_state.dart';
 import '../models/output_mode.dart';
 import 'frame.dart';
 import 'messages.dart';
@@ -22,7 +21,7 @@ import 'protocol_transport.dart';
 /// 另有一组测试钩子：模拟按键上报、指定状态码、丢应答（超时）、传输出错、断开和重连。
 class SimulatedDsp implements ProtocolTransport {
   SimulatedDsp({
-    DeviceState initial = const DeviceState(
+    DeviceStatus initial = const DeviceStatus(
       outputMode: OutputMode.mid,
       volume: 8,
       isMuted: false,
@@ -47,7 +46,7 @@ class SimulatedDsp implements ProtocolTransport {
   final Duration responseDelay;
 
   final Set<int> _unsupported;
-  DeviceState _status;
+  DeviceStatus _status;
 
   final _decoder = FrameDecoder();
   StreamController<Uint8List> _incoming = StreamController<Uint8List>.broadcast();
@@ -64,7 +63,7 @@ class SimulatedDsp implements ProtocolTransport {
   /// DSP 收到的坏帧数。
   int corruptedCount = 0;
 
-  DeviceState get status => _status;
+  DeviceStatus get status => _status;
 
   bool get isConnected => _connected;
 
@@ -106,7 +105,7 @@ class SimulatedDsp implements ProtocolTransport {
     _send(Frame(
         seq: Protocol.notifySeq,
         cmd: Cmd.notifyState,
-        payload: StateCodec.encode(_status)));
+        payload: _status.encode()));
   }
 
   /// 接下来 [times] 条请求不执行，直接回 [status]（如设备忙）。
@@ -218,7 +217,7 @@ class SimulatedDsp implements ProtocolTransport {
             firmware.minor,
             firmware.patch,
           ],
-        Cmd.getState => StateCodec.encode(_status),
+        Cmd.getState => _status.encode(),
         Cmd.setGain => [OutputModeCodec.encode(_status.outputMode)],
         Cmd.setVolume => [_status.volume],
         Cmd.setMute => [_status.isMuted ? 1 : 0],

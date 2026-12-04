@@ -2,7 +2,10 @@ import 'package:flutter/foundation.dart';
 
 import 'output_mode.dart';
 
-/// 设备回传的控制状态：输出模式、音量、静音（协议 v0.2 的 GET_STATE / NOTIFY_STATE）。
+/// 界面上的控制状态：输出模式、音量、静音。
+///
+/// 音量是界面刻度 0–100，不是协议里的硬件级数 0–16：两者由 Service 换算（见 `VolumeScale`），
+/// 协议层用自己的 `DeviceStatus`。
 @immutable
 class DeviceState {
   const DeviceState({
@@ -13,16 +16,15 @@ class DeviceState {
 
   const DeviceState.initial()
       : outputMode = OutputMode.mid,
-        volume = initialVolume,
+        volume = 50,
         isMuted = false;
 
-  /// 音量 0–16 级，直接对应硬件级数（PRD C-03）。
-  static const maxVolume = 16;
-  static const initialVolume = 8;
+  /// 界面音量 0–100。
+  static const maxVolume = 100;
 
   final OutputMode outputMode;
 
-  /// 音量，0–[maxVolume] 级。
+  /// 界面音量，0–[maxVolume]。
   final int volume;
   final bool isMuted;
 

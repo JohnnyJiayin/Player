@@ -1,6 +1,5 @@
 import 'package:flutter/foundation.dart';
 
-import '../models/device_state.dart';
 import '../models/output_mode.dart';
 import 'protocol_constants.dart';
 
@@ -130,22 +129,58 @@ class DeviceInfo {
 
 // ---------------------------------------------------------------- 5.2 GET_STATE
 
-/// 控制状态的 3 个字段：gain（输出模式）、volume（0–16 级）、mute。
+/// 协议里的控制状态：gain（输出模式）、volume（硬件级数 0–16）、mute。
 ///
 /// GET_STATE 应答去掉状态码之后（5.2，应答共 4 字节：status、gain、volume、mute）
-/// 和 NOTIFY_STATE 上报（6.1）都是这个格式。
-abstract final class StateCodec {
-  static DeviceState decode(List<int> data) {
+/// 和 NOTIFY_STATE 上报（6.1）都是这 3 个字段。
+/// 界面用的是 0–100 的 `DeviceState`，由 Service 用 `VolumeScale` 换算，这里不转。
+@immutable
+class DeviceStatus {
+  const DeviceStatus({
+    required this.outputMode,
+    required this.volume,
+    required this.isMuted,
+  });
+
+  final OutputMode outputMode;
+
+  /// 硬件音量级数 0–16。
+  final int volume;
+  final bool isMuted;
+
+  DeviceStatus copyWith({OutputMode? outputMode, int? volume, bool? isMuted}) {
+    return DeviceStatus(
+      outputMode: outputMode ?? this.outputMode,
+      volume: volume ?? this.volume,
+      isMuted: isMuted ?? this.isMuted,
+    );
+  }
+
+  static DeviceStatus decode(List<int> data) {
     _expectLength(data, 3, 'GET_STATE / NOTIFY_STATE');
-    return DeviceState(
+    return DeviceStatus(
       outputMode: OutputModeCodec.decode(data[0]),
       volume: _volume(data[1]),
       isMuted: _flag(data[2], 'mute'),
     );
   }
 
-  static List<int> encode(DeviceState s) =>
-      [OutputModeCodec.encode(s.outputMode), s.volume, s.isMuted ? 1 : 0];
+  List<int> encode() =>
+      [OutputModeCodec.encode(outputMode), volume, isMuted ? 1 : 0];
+
+  @override
+  bool operator ==(Object other) =>
+      other is DeviceStatus &&
+      other.outputMode == outputMode &&
+      other.volume == volume &&
+      other.isMuted == isMuted;
+
+  @override
+  int get hashCode => Object.hash(outputMode, volume, isMuted);
+
+  @override
+  String toString() =>
+      'DeviceStatus(mode: ${outputMode.label}, level: $volume, muted: $isMuted)';
 }
 
 // ---------------------------------------------------------------- 5.3 SET_GAIN
@@ -190,12 +225,12 @@ sealed class DeviceNotification {
 
 /// 6.1 NOTIFY_STATE：设备上的物理按键改变了输出模式、音量或静音。
 class StateChanged extends DeviceNotification {
-  const StateChanged(this.state);
+  const StateChanged(this.status);
 
-  final DeviceState state;
+  final DeviceStatus status;
 
-  static StateChanged decode(List<int> data) => StateChanged(StateCodec.decode(data));
+  static StateChanged decode(List<int> data) => StateChanged(DeviceStatus.decode(data));
 
   @override
-  String toString() => 'StateChanged($state)';
+  String toString() => 'StateChanged($status)';
 }

@@ -6,12 +6,11 @@ import 'package:flutter/services.dart';
 
 import '../theme/app_theme.dart';
 
-/// "滚筒刻度"样式的音量选择器，0–16 级（PRD C-03）。
+/// "滚筒刻度"样式的音量选择器，0–100。
 ///
-/// 刻度印在一个竖轴的圆筒上：指针固定在正中，左右拖动时圆筒跟着手指按级转动（吸附到整级），
-/// 中间的刻度宽、两边越来越密并渐暗。每级一根刻度，0、4、8、12、16 是长刻度并标数字。
-/// 点按圆筒上任意位置，该刻度会滚到正中。
-/// 回调的值都是整级，[onChanged] 只在级数变化时调用。[value] 决定正中对准的刻度。
+/// 刻度印在一个竖轴的圆筒上：香槟金指针固定在正中，左右拖动时圆筒跟着手指转，
+/// 中间的刻度宽、两边越来越密并渐暗。点按圆筒上任意位置，该刻度会滚到正中。
+/// 回调的值已取整。[value] 决定正中对准的刻度。
 class RadioDialVolume extends StatefulWidget {
   const RadioDialVolume({
     super.key,
@@ -22,7 +21,8 @@ class RadioDialVolume extends StatefulWidget {
     this.onChangeEnd,
     this.height = 74,
     this.min = 0,
-    this.max = 16,
+    this.max = 100,
+    this.warningAbove = 80,
   });
 
   final int value;
@@ -34,14 +34,14 @@ class RadioDialVolume extends StatefulWidget {
   final int min;
   final int max;
 
+  /// 正中刻度超过这个值时指针为红色（提醒音量过高），否则为绿色。
+  final int warningAbove;
+
   /// 圆筒左右边缘到窗口边框的距离。
   static const double horizontalInset = 12;
 
-  /// 从圆筒正中到边缘（转过 90°）能看到多少级音量。
-  static const double visibleHalfRange = 9;
-
-  /// 每隔多少级一根长刻度并标数字。
-  static const int labelEvery = 4;
+  /// 从圆筒正中到边缘（转过 90°）能看到多少格音量。
+  static const double visibleHalfRange = 32;
 
   static const double _radPerUnit = (math.pi / 2) / visibleHalfRange;
 
@@ -68,13 +68,10 @@ class RadioDialVolume extends StatefulWidget {
 
 class _RadioDialVolumeState extends State<RadioDialVolume>
     with SingleTickerProviderStateMixin {
-  /// 圆筒当前转到的位置（滚动动画中是小数，停下时是整级）。
+  /// 圆筒当前转到的位置（可以是小数，拖动时连续转动）。
   late double _shown = widget.value.toDouble();
 
-  /// 圆筒正在滚向（或已停在）的整级。
-  late double _target = _shown;
-
-  /// 拖动中手指对应的位置（连续值）；null 表示没在拖。圆筒按它吸附到整级。
+  /// 拖动中的位置；null 表示没在拖。
   double? _dragValue;
 
   late final AnimationController _roll = AnimationController(
@@ -98,26 +95,19 @@ class _RadioDialVolumeState extends State<RadioDialVolume>
     super.dispose();
   }
 
-  void _rollTo(double target, {Duration duration = _settleDuration}) {
-    _target = target;
-    _roll.duration = duration;
+  void _rollTo(double target) {
     _rollAnim = Tween(begin: _shown, end: target).animate(
       CurvedAnimation(parent: _roll, curve: Curves.easeOutCubic),
     );
     _roll.forward(from: 0);
   }
 
-  static const _settleDuration = Duration(milliseconds: 260);
-
-  /// 拖动时从一级跳到下一级的动画，短一些，跟手。
-  static const _detentDuration = Duration(milliseconds: 90);
-
   int _snap(double v) => v.round().clamp(widget.min, widget.max);
 
   void _onDragStart(DragStartDetails d) {
-    // 从圆筒要停的那一级开始算，滚动动画不用打断。
-    _dragValue = _target;
-    widget.onChangeStart?.call(_snap(_target));
+    _roll.stop();
+    _dragValue = _shown;
+    widget.onChangeStart?.call(_snap(_shown));
   }
 
   void _onDragUpdate(DragUpdateDetails d, double width) {
@@ -129,11 +119,13 @@ class _RadioDialVolumeState extends State<RadioDialVolume>
         .clamp(widget.min.toDouble(), widget.max.toDouble());
     final before = _snap(prev);
     final after = _snap(next);
-    _dragValue = next;
+    setState(() {
+      _dragValue = next;
+      _shown = next;
+    });
     if (after != before) {
-      // 按级吸附：每过一级圆筒跳到该级，并轻震一下，像滚轮的卡位。
-      _rollTo(after.toDouble(), duration: _detentDuration);
-      HapticFeedback.selectionClick();
+      // 每过一个 5 的刻度轻震一下，像滚轮的卡位。
+      if (after % 5 == 0) HapticFeedback.selectionClick();
       widget.onChanged?.call(after);
     }
   }
@@ -144,7 +136,7 @@ class _RadioDialVolumeState extends State<RadioDialVolume>
     _dragValue = null;
     final snapped = _snap(v);
     widget.onChangeEnd?.call(snapped);
-    if (_target != snapped) _rollTo(snapped.toDouble());
+    _rollTo(snapped.toDouble());
   }
 
   void _onTapUp(TapUpDetails d, double width) {
@@ -204,6 +196,10 @@ class _RadioDialVolumeState extends State<RadioDialVolume>
                     min: w.min,
                     max: w.max,
                     textScaler: MediaQuery.textScalerOf(context),
+                    // 按圆筒实时位置判断，拖过 80 的瞬间就变色。
+                    pointerColor: _snap(_shown) > w.warningAbove
+                        ? AppColors.volumeWarning
+                        : AppColors.volumeNormal,
                   ),
                 ),
               );
@@ -221,6 +217,7 @@ class _DrumPainter extends CustomPainter {
     required this.min,
     required this.max,
     required this.textScaler,
+    required this.pointerColor,
   });
 
   /// 正中对准的刻度（可以是小数）。
@@ -228,11 +225,10 @@ class _DrumPainter extends CustomPainter {
   final int min;
   final int max;
   final TextScaler textScaler;
+  final Color pointerColor;
 
-  /// 刻度、数字和指针统一用主金色。
-  static const _color = AppColors.gold;
-
-  static const _shortTick = 9.0;
+  static const _shortTick = 7.0;
+  static const _midTick = 12.0;
   static const _longTick = 18.0;
   static const _labelSize = 11.0;
 
@@ -279,20 +275,27 @@ class _DrumPainter extends CustomPainter {
       final facing = math.pow(math.cos(theta), 0.6).toDouble();
       final x = cx + r * math.sin(theta);
 
-      // 每级一根刻度；0、4、8、12、16 是长刻度并标数字。
-      final major = v % RadioDialVolume.labelEvery == 0;
-      final h = major ? _longTick : _shortTick;
-      // 短刻度淡一些，和长刻度拉开层次。
-      final alpha = major ? facing : facing * 0.55;
+      final double h;
+      final Color base;
+      if (v % 10 == 0) {
+        h = _longTick;
+        base = AppColors.tickMajor;
+      } else if (v % 5 == 0) {
+        h = _midTick;
+        base = AppColors.tickMinor;
+      } else {
+        h = _shortTick;
+        base = AppColors.tickMinor;
+      }
       canvas.drawLine(
         Offset(x, baselineY),
         Offset(x, baselineY - h * (0.75 + 0.25 * facing)),
         Paint()
-          ..color = _color.withValues(alpha: alpha)
-          ..strokeWidth = (major ? 1.4 : 1) * (0.6 + 0.4 * facing),
+          ..color = base.withValues(alpha: facing)
+          ..strokeWidth = (v % 10 == 0 ? 1.2 : 1) * (0.6 + 0.4 * facing),
       );
 
-      if (major) {
+      if (v % 10 == 0) {
         _paintLabel(canvas, '$v', Offset(x, baselineY + 5), facing);
       }
     }
@@ -310,7 +313,7 @@ class _DrumPainter extends CustomPainter {
       text: TextSpan(
         text: text,
         style: TextStyle(
-          color: _color.withValues(alpha: facing),
+          color: AppColors.tickMajor.withValues(alpha: facing),
           fontSize: _labelSize,
           fontFeatures: const [FontFeature.tabularFigures()],
           height: 1.0,
@@ -360,13 +363,13 @@ class _DrumPainter extends CustomPainter {
     canvas.drawRect(Offset.zero & size, edge);
   }
 
-  /// 固定在正中的指针竖线，顶部带一个小倒三角。
+  /// 固定在正中的指针竖线（正常绿色，音量过高时红色），顶部带一个小倒三角。
   void _paintPointer(Canvas canvas, Size size, double x) {
     canvas.drawLine(
       Offset(x, 0),
       Offset(x, size.height),
       Paint()
-        ..color = _color.withValues(alpha: 0.25)
+        ..color = pointerColor.withValues(alpha: 0.25)
         ..strokeWidth = 6
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
     );
@@ -374,7 +377,7 @@ class _DrumPainter extends CustomPainter {
       Offset(x, 0),
       Offset(x, size.height),
       Paint()
-        ..color = _color
+        ..color = pointerColor
         ..strokeWidth = 2,
     );
 
@@ -385,7 +388,7 @@ class _DrumPainter extends CustomPainter {
       ..lineTo(x + w / 2, 0)
       ..lineTo(x, h)
       ..close();
-    canvas.drawPath(triangle, Paint()..color = _color);
+    canvas.drawPath(triangle, Paint()..color = pointerColor);
   }
 
   @override
@@ -393,5 +396,6 @@ class _DrumPainter extends CustomPainter {
       old.position != position ||
       old.min != min ||
       old.max != max ||
-      old.textScaler != textScaler;
+      old.textScaler != textScaler ||
+      old.pointerColor != pointerColor;
 }

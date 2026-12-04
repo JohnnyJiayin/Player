@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import '../models/device_state.dart';
 import '../models/output_mode.dart';
 import 'frame.dart';
 import 'messages.dart';
@@ -45,7 +44,7 @@ class ProtocolStatusException extends ProtocolException {
   final ProtocolStatus status;
   final int statusCode;
 
-  /// SET_GAIN → [OutputMode]，SET_VOLUME → int，SET_MUTE → bool，GET_STATE → [DeviceState]。
+  /// SET_GAIN → [OutputMode]，SET_VOLUME → int，SET_MUTE → bool，GET_STATE → [DeviceStatus]。
   final Object? current;
 
   @override
@@ -76,7 +75,7 @@ class HandshakeOk extends HandshakeResult {
   const HandshakeOk({required this.info, required this.status});
 
   final DeviceInfo info;
-  final DeviceState status;
+  final DeviceStatus status;
 }
 
 /// 设备需要升级固件（PRD D-08）：
@@ -178,8 +177,8 @@ class ProtocolClient {
       _call(Cmd.getDeviceInfo, const [], DeviceInfo.decode);
 
   /// GET_STATE（5.2）：输出模式、音量 0–16 级、静音。
-  Future<DeviceState> getState() =>
-      _call(Cmd.getState, const [], StateCodec.decode);
+  Future<DeviceStatus> getState() =>
+      _call(Cmd.getState, const [], DeviceStatus.decode);
 
   /// SET_GAIN（5.3）：设置输出模式（增益 L/M/H 或 LO），返回切换后的实际模式。不改变音量（Q2）。
   Future<OutputMode> setOutputMode(OutputMode mode) =>
