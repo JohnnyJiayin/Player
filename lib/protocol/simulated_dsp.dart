@@ -14,7 +14,7 @@ import 'protocol_transport.dart';
 /// 按硬件方 2026-12-04 的答复：
 /// - 输出模式：增益 L/M/H 或 LO，二选一（Q3）。
 /// - 增益和音量互相独立，切换输出模式不改变音量（Q2）。
-/// - 音量 0–16 级，直接对应硬件级数（Q4）。
+/// - 音量 0–64，就是硬件内部音量；设备按键每次加减 4（协议 v0.3）。
 /// - 没有电量、没有序列号（Q5、Q7）。
 /// - 断电保存设置：[disconnect] 之后 [reconnect]，读到的还是原来的状态。
 ///
@@ -23,7 +23,7 @@ class SimulatedDsp implements ProtocolTransport {
   SimulatedDsp({
     DeviceStatus initial = const DeviceStatus(
       outputMode: OutputMode.mid,
-      volume: 8,
+      volume: 32,
       isMuted: false,
     ),
     this.modelCode = 0x01,
@@ -107,6 +107,15 @@ class SimulatedDsp implements ProtocolTransport {
         cmd: Cmd.notifyState,
         payload: _status.encode()));
   }
+
+  /// 模拟设备上的音量键：每按一次加减 [volumeKeyStep]（4），到 0 / 64 为止，并上报 NOTIFY_STATE。
+  void pressVolumeKey({required bool up}) {
+    final next = _status.volume + (up ? volumeKeyStep : -volumeKeyStep);
+    pressButtons(volume: next.clamp(0, Protocol.maxVolume));
+  }
+
+  /// 设备音量键每次改变的硬件音量。
+  static const volumeKeyStep = 4;
 
   /// 接下来 [times] 条请求不执行，直接回 [status]（如设备忙）。
   /// 回 [ProtocolStatus.checksumError] 时按第 7.1 节发 ERROR 帧。

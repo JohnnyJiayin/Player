@@ -176,7 +176,7 @@ class ProtocolClient {
   Future<DeviceInfo> getDeviceInfo() =>
       _call(Cmd.getDeviceInfo, const [], DeviceInfo.decode);
 
-  /// GET_STATE（5.2）：输出模式、音量 0–16 级、静音。
+  /// GET_STATE（5.2）：输出模式、音量 0–64、静音。
   Future<DeviceStatus> getState() =>
       _call(Cmd.getState, const [], DeviceStatus.decode);
 
@@ -184,9 +184,9 @@ class ProtocolClient {
   Future<OutputMode> setOutputMode(OutputMode mode) =>
       _call(Cmd.setGain, [OutputModeCodec.encode(mode)], GainAckCodec.decode);
 
-  /// SET_VOLUME（5.4）：[volume] 必须在 0–16 级。返回设备实际设置的音量。
+  /// SET_VOLUME（5.4）：[volume] 必须在 0–64。返回设备实际设置的音量 0–64。
   ///
-  /// 拖动刻度时只在级数变化时调用，每 100ms 最多一次（第 7.2 节），由调用方节流。
+  /// 拖动刻度时只在换算后的硬件音量变化时调用，每 100ms 最多一次（第 7.2 节），由调用方节流。
   Future<int> setVolume(int volume) {
     RangeError.checkValueInInterval(volume, 0, Protocol.maxVolume, 'volume');
     return _call(Cmd.setVolume, [volume], VolumeCodec.decode);

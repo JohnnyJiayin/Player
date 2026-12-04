@@ -1,4 +1,4 @@
-/// 《播放器遥控 BLE 控制协议 v0.2（草案）》里的常量。
+/// 《播放器遥控 BLE 控制协议 v0.3（草案）》里的常量。
 ///
 /// 改协议时先改文档，再改这里；两边的编号（第 N 节）保持一致。
 abstract final class Protocol {
@@ -45,10 +45,10 @@ abstract final class Protocol {
   /// 我方设备的蓝牙名称，用于先按名称筛选（第 2 节、PRD D-01）。
   static const deviceName = 'FORMS';
 
-  /// 音量取值 0–16（`00`–`10`），直接对应硬件音量级数（第 5 节，Q4）。
+  /// 音量取值 0–64（`00`–`40`），就是硬件内部音量；设备按键每次加减 4（第 5 节）。
   ///
-  /// 0 是否代表无声、取值是不是 1–16，还在等硬件方确认（第 9 节）。
-  static const maxVolume = 16;
+  /// 界面 0–100 和它的换算见 `volume_scale.dart`。
+  static const maxVolume = 64;
 }
 
 /// 指令码（第 4 节）。

@@ -164,12 +164,12 @@ void main() {
       expect(() => OutputModeCodec.decode(4), throwsFormatException);
     });
 
-    test('音量 0–16 级：00 和 10（16）都合法，11（17）报错', () {
+    test('音量 0–64：00 和 40（64）都合法，41（65）报错', () {
       expect(DeviceStatus.decode([0, 0x00, 0]).volume, 0);
-      expect(DeviceStatus.decode([0, 0x10, 0]).volume, 16);
-      expect(() => DeviceStatus.decode([0, 0x11, 0]), throwsFormatException);
-      expect(VolumeCodec.decode([0x10]), 16);
-      expect(() => VolumeCodec.decode([0x11]), throwsFormatException);
+      expect(DeviceStatus.decode([0, 0x40, 0]).volume, 64);
+      expect(() => DeviceStatus.decode([0, 0x41, 0]), throwsFormatException);
+      expect(VolumeCodec.decode([0x40]), 64);
+      expect(() => VolumeCodec.decode([0x41]), throwsFormatException);
     });
 
     test('DeviceStatus 编码后再解码不变', () {

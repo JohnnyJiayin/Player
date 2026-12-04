@@ -40,7 +40,7 @@ void main() {
       final ok = r as HandshakeOk;
       expect(ok.info.model, DeviceModel.forms);
       expect(ok.status,
-          const DeviceStatus(outputMode: OutputMode.mid, volume: 8, isMuted: false));
+          const DeviceStatus(outputMode: OutputMode.mid, volume: 32, isMuted: false));
       expect(dsp.received.map((f) => f.cmd), [Cmd.getDeviceInfo, Cmd.getState]);
     });
 
@@ -97,6 +97,19 @@ void main() {
           const DeviceStatus(outputMode: OutputMode.lineOut, volume: 3, isMuted: true));
     });
 
+    test('设备音量键每次 ±4，到 0 / 64 为止（第 5 节）', () async {
+      await client.setVolume(60);
+      dsp.pressVolumeKey(up: true);
+      expect((await client.getState()).volume, 64);
+      dsp.pressVolumeKey(up: true);
+      expect((await client.getState()).volume, 64);
+      dsp.pressVolumeKey(up: false);
+      expect((await client.getState()).volume, 60);
+      await client.setVolume(2);
+      dsp.pressVolumeKey(up: false);
+      expect((await client.getState()).volume, 0);
+    });
+
     test('静音不改变音量，取消静音后音量不变（5.5）', () async {
       await client.setVolume(5);
       await client.setMute(true);
@@ -104,11 +117,11 @@ void main() {
       expect((await client.getState()).volume, 5);
     });
 
-    test('音量 0–16 级：两端都能设，越界在 App 端就拦下，不发给设备', () async {
+    test('音量 0–64：两端都能设，越界在 App 端就拦下，不发给设备', () async {
       expect(await client.setVolume(0), 0);
-      expect(await client.setVolume(16), 16);
+      expect(await client.setVolume(64), 64);
       dsp.received.clear();
-      expect(() => client.setVolume(17), throwsRangeError);
+      expect(() => client.setVolume(65), throwsRangeError);
       expect(() => client.setVolume(-1), throwsRangeError);
       expect(dsp.received, isEmpty);
     });
@@ -171,7 +184,7 @@ void main() {
         client.setVolume(14),
         throwsA(isA<ProtocolStatusException>()
             .having((e) => e.status, 'status', ProtocolStatus.busy)
-            .having((e) => e.current, 'current', 8)),
+            .having((e) => e.current, 'current', 32)),
       );
       expect(dsp.received, hasLength(2));
     });

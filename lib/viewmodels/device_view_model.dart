@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../models/device.dart';
 import '../models/device_state.dart';
 import '../models/output_mode.dart';
+import '../protocol/volume_scale.dart';
 import '../services/device_service.dart';
 
 /// 控制主页的状态。只依赖抽象的 [DeviceService]。
@@ -42,7 +43,9 @@ class DeviceViewModel extends ChangeNotifier {
   Timer? _pendingVolumeTimer;
   Timer? _throttleTimer;
   int? _queuedVolume;
-  int? _lastSentVolume;
+
+  /// 最近一次下发的界面音量换算成的硬件音量（[uiToDevice]）。
+  int? _lastSentDeviceVolume;
 
   /// 设备列表：在线在前，离线在后，组内保持原顺序。
   List<Device> get devices {
@@ -100,9 +103,11 @@ class DeviceViewModel extends ChangeNotifier {
     if (!canAdjustVolume) return;
     _isDraggingVolume = true;
     _pendingVolumeTimer?.cancel();
+    // 每次拖动都以设备当前音量为起点比较（期间设备按键可能改过音量）。
+    _lastSentDeviceVolume = null;
   }
 
-  /// 拖动中：圆点跟手，setVolume 节流，每 [volumeThrottle] 最多一次。
+  /// 拖动中：圆点跟手；只有换算后的硬件音量变了才调 setVolume，每 [volumeThrottle] 最多一次。
   void onVolumeChanged(double value) {
     if (!canAdjustVolume) return;
     _isDraggingVolume = true;
@@ -137,8 +142,10 @@ class DeviceViewModel extends ChangeNotifier {
 
   void _throttledSetVolume(int v) {
     if (_throttleTimer == null) {
-      if (v != _lastSentVolume) _sendVolume(v);
-      _throttleTimer = Timer(volumeThrottle, _onThrottleTick);
+      if (_changesDeviceVolume(v)) {
+        _sendVolume(v);
+        _throttleTimer = Timer(volumeThrottle, _onThrottleTick);
+      }
     } else {
       _queuedVolume = v;
     }
@@ -148,11 +155,15 @@ class DeviceViewModel extends ChangeNotifier {
     _throttleTimer = null;
     final queued = _queuedVolume;
     _queuedVolume = null;
-    if (queued != null && queued != _lastSentVolume) {
+    if (queued != null && _changesDeviceVolume(queued)) {
       _sendVolume(queued);
       _throttleTimer = Timer(volumeThrottle, _onThrottleTick);
     }
   }
+
+  /// [v] 换算后的硬件音量和最近一次下发的（还没下发过就和设备当前的）不同。
+  bool _changesDeviceVolume(int v) =>
+      uiToDevice(v) != (_lastSentDeviceVolume ?? uiToDevice(_state.volume));
 
   void _cancelThrottle() {
     _throttleTimer?.cancel();
@@ -161,7 +172,7 @@ class DeviceViewModel extends ChangeNotifier {
   }
 
   void _sendVolume(int v) {
-    _lastSentVolume = v;
+    _lastSentDeviceVolume = uiToDevice(v);
     _guard(_service.setVolume(v));
   }
 
@@ -172,7 +183,7 @@ class DeviceViewModel extends ChangeNotifier {
     _pendingVolumeTimer?.cancel();
     _pendingVolumeTimer = null;
     _pendingVolume = null;
-    _lastSentVolume = null;
+    _lastSentDeviceVolume = null;
     _isDraggingVolume = false;
   }
 

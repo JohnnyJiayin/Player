@@ -41,7 +41,8 @@ abstract class DeviceService {
   /// 当前设备离线时抛出 [DeviceOfflineException]。
   Future<void> setOutputMode(OutputMode mode);
 
-  /// [volume] 取值 0–16 级。当前设备离线时抛出 [DeviceOfflineException]。
+  /// [volume] 是界面音量 0–100，由 Service 换算成硬件音量 0–64 下发。
+  /// 当前设备离线时抛出 [DeviceOfflineException]。
   Future<void> setVolume(int volume);
 
   /// 当前设备离线时抛出 [DeviceOfflineException]。

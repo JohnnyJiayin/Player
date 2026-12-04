@@ -23,7 +23,7 @@ lib/
   app.dart                  Provider 注入 + MaterialApp（固定深色）
   models/                   Device、OutputMode、DeviceState、ChatMessage
   services/                 DeviceService / ChatService 抽象类 + Mock 实现
-  protocol/                 BLE 控制协议 v0.2 的 App 端实现（纯 Dart，不依赖 BLE 库）
+  protocol/                 BLE 控制协议 v0.3 的 App 端实现（纯 Dart，不依赖 BLE 库）
   ble/                      BLE 基础层：flutter_blue_plus 封装、透传通道（还没接进 main.dart）
   viewmodels/               DeviceViewModel、ChatViewModel（只依赖抽象类）
   views/                    控制主页、设备列表弹层、客服聊天页
@@ -35,7 +35,7 @@ lib/
 
 - 设备：2 台在线（FORMS、便携播放器）、1 台离线（书房播放器），用 MAC 地址形式的系统设备标识区分（设备没有序列号）。在设备列表里选离线设备即可看到离线状态。设备没有电量检测，界面不显示电量。
 - 输出模式：旋钮四档 L / M / H / LO。增益和音量互相独立，切换输出模式不改变音量。
-- 音量：界面 0–100，硬件只有 16 级，由 Service 换算（`services/volume_scale.dart`）：每 6 个刻度一级，96 是 16 级；97–100 能调、照常显示，但声音和 96 一样。设备回传的级数和界面同一级时保留界面的值；设备按键调了音量时显示 级数 × 6。
+- 音量：界面 0–100，硬件 0–64（设备按键每次跳 4），只在 `protocol/volume_scale.dart` 里换算（整数运算）：发给设备 `uiToDevice` = `(ui * 64) ~/ 100`（向下取整）；设备回传 `deviceToUi` = `(device * 100 + 63) ~/ 64`（向上取整）。设备回传值和界面当前值换算结果相同时保留界面的值（调到 78 → 发 49 → 仍显示 78）；否则显示 `deviceToUi`（设备按键调到 53 → 显示 83）。拖动时只在换算后的硬件音量变化时下发，每 100ms 最多一次，松手再发一次最终值。Mock 设备初始硬件音量 32（界面 50）。
 - set 调用 100ms 后通过 Stream 回传新状态，界面只显示回传的值。
 - 聊天：预置 4 条历史消息（其中 1 条未读，主页显示红点）。发送约 600ms 后得到结果，20% 概率失败（红色感叹号，点击重发）；成功的消息发出 1 秒后客服自动回复。
 
@@ -45,20 +45,21 @@ lib/
 
 ## 控制协议（protocol/）
 
-对应《播放器遥控 BLE 控制协议 v0.2（草案）》，章节号在代码注释里标出。
+对应《播放器遥控 BLE 控制协议 v0.3（草案）》，章节号在代码注释里标出。
 
 | 文件 | 内容 |
 | --- | --- |
 | `protocol_constants.dart` | 帧头、指令码、状态码、型号、超时、透传 UUID（`FFE0` / `FFE2` / `FFE1`）、蓝牙名称 `FORMS` 等常量 |
 | `crc8.dart` / `frame.dart` | CRC-8/SMBUS、帧编解码、字节流切帧（`FrameDecoder`） |
-| `messages.dart` | 各指令数据部分 ↔ `OutputMode` / `DeviceStatus`（输出模式、音量 0–16 级、静音）等模型 |
+| `messages.dart` | 各指令数据部分 ↔ `OutputMode` / `DeviceStatus`（输出模式、音量 0–64、静音）等模型 |
 | `protocol_transport.dart` | 透传通道抽象：BLE 实现写 RX、听 TX Notify |
+| `volume_scale.dart` | 界面 0–100 ↔ 硬件 0–64 的换算（`uiToDevice` / `deviceToUi` / `uiForDeviceVolume`），App 里唯一做换算的地方 |
 | `protocol_client.dart` | 序号分配、按序号匹配应答、2 秒超时、03/04 自动重发、主动上报、第 8 节握手 |
-| `simulated_dsp.dart` | 按协议应答的模拟设备：增益和音量互相独立，音量 0–16 级，没有电量和序列号（2026-12-04 硬件方答复）；能模拟旧固件、指令超时、断开重连 |
+| `simulated_dsp.dart` | 按协议应答的模拟设备：增益和音量互相独立，音量 0–64（初始 32，按键 ±4），没有电量和序列号（2026-12-04 硬件方答复）；能模拟旧固件、指令超时、断开重连 |
 
 `test/protocol/frame_test.dart` 把协议文档里的全部示例帧当作测试向量，文档改示例时要同步改这里。
 
-还没接到 `DeviceService` 上。协议里的音量是 0–16 级，界面是 0–100，接入时用 `VolumeScale` 换算（`MockDeviceService` 已经按这个方式模拟）。
+还没接到 `DeviceService` 上。协议里的音量是 0–64，界面是 0–100，接入时用 `volume_scale.dart` 换算（`MockDeviceService` 已经按这个方式模拟）。
 
 ## 后端（server/）
 

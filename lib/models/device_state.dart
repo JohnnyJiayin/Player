@@ -4,7 +4,7 @@ import 'output_mode.dart';
 
 /// 界面上的控制状态：输出模式、音量、静音。
 ///
-/// 音量是界面刻度 0–100，不是协议里的硬件级数 0–16：两者由 Service 换算（见 `VolumeScale`），
+/// 音量是界面刻度 0–100，不是协议里的硬件音量 0–64：两者由 Service 换算（见 `protocol/volume_scale.dart`），
 /// 协议层用自己的 `DeviceStatus`。
 @immutable
 class DeviceState {

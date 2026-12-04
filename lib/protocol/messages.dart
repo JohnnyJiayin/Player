@@ -29,7 +29,7 @@ abstract final class OutputModeCodec {
       };
 }
 
-/// 音量 0–16（`00`–`10`），直接对应硬件级数；超出时设备回状态码 01（5.4）。
+/// 音量 0–64（`00`–`40`），就是硬件内部音量；超出时设备回状态码 01（5.4）。
 int _volume(int v) {
   if (v > Protocol.maxVolume) throw FormatException('音量超出 0–${Protocol.maxVolume}', v);
   return v;
@@ -129,11 +129,11 @@ class DeviceInfo {
 
 // ---------------------------------------------------------------- 5.2 GET_STATE
 
-/// 协议里的控制状态：gain（输出模式）、volume（硬件级数 0–16）、mute。
+/// 协议里的控制状态：gain（输出模式）、volume（硬件音量 0–64）、mute。
 ///
 /// GET_STATE 应答去掉状态码之后（5.2，应答共 4 字节：status、gain、volume、mute）
 /// 和 NOTIFY_STATE 上报（6.1）都是这 3 个字段。
-/// 界面用的是 0–100 的 `DeviceState`，由 Service 用 `VolumeScale` 换算，这里不转。
+/// 界面用的是 0–100 的 `DeviceState`，由 Service 用 `volume_scale.dart` 换算，这里不转。
 @immutable
 class DeviceStatus {
   const DeviceStatus({
@@ -144,7 +144,7 @@ class DeviceStatus {
 
   final OutputMode outputMode;
 
-  /// 硬件音量级数 0–16。
+  /// 硬件音量 0–64。
   final int volume;
   final bool isMuted;
 

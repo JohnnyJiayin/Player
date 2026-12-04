@@ -3,10 +3,11 @@ import 'dart:async';
 import '../models/device.dart';
 import '../models/device_state.dart';
 import '../models/output_mode.dart';
+import '../protocol/protocol_constants.dart';
+import '../protocol/volume_scale.dart';
 import 'device_history_store.dart';
 import 'device_name_store.dart';
 import 'device_service.dart';
-import 'volume_scale.dart';
 
 /// 默认内置 2 台在线设备、1 台离线设备；[devices] 可以指定设备列表（例如空列表，演示“没有设备”）。
 /// 每次 set 调用延迟 [responseDelay]（默认 100ms）后通过 Stream 推送新状态，模拟设备回传。
@@ -14,8 +15,9 @@ import 'volume_scale.dart';
 /// 和协议 v0.2 一致：输出模式是 L / M / H / LO 之一；增益和音量互相独立，
 /// 切换输出模式不改变音量；设备没有电量和序列号，用系统设备标识区分。
 ///
-/// 音量：界面是 0–100，“设备”里存的是硬件级数 0–16，按 [VolumeScale] 换算，
-/// 和以后真实的 BLE Service 一样。97–100 能调，但级数和 96 相同（声音不变）。
+/// 音量：界面是 0–100，“设备”里存的是硬件音量 0–64，按 `volume_scale.dart` 换算，
+/// 和以后真实的 BLE Service 一样：下发前 [uiToDevice]，回传后 [uiForDeviceVolume]
+/// （换算结果和设备回传相同就保留界面当前值，否则显示 [deviceToUi]）。
 ///
 /// 历史设备（D-06）：设备被选为当前设备且在线时写入 [history]；
 /// 启动时从 [history] 里补出列表里没有的设备，作为离线设备显示。
@@ -61,20 +63,23 @@ class MockDeviceService implements DeviceService {
 
   final Map<String, DeviceState> _states = {
     'C0:49:EF:00:00:01':
-        const DeviceState(outputMode: OutputMode.mid, volume: 42, isMuted: false),
+        const DeviceState(outputMode: OutputMode.mid, volume: 50, isMuted: false), // 硬件 32
     'C0:49:EF:00:00:02':
-        const DeviceState(outputMode: OutputMode.high, volume: 65, isMuted: false),
+        const DeviceState(outputMode: OutputMode.high, volume: 65, isMuted: false), // 硬件 41
     'C0:49:EF:00:00:03':
-        const DeviceState(outputMode: OutputMode.low, volume: 30, isMuted: true),
+        const DeviceState(outputMode: OutputMode.low, volume: 30, isMuted: true), // 硬件 19
   };
 
-  /// 每台“设备”实际的硬件音量级数 0–16。
-  final Map<String, int> _levels = {};
+  /// 每台“设备”实际的硬件音量 0–64。
+  final Map<String, int> _deviceVolumes = {};
 
-  /// 某台设备当前的硬件音量级数（测试用）。
-  int levelOf(String deviceId) =>
-      _levels[deviceId] ??
-      VolumeScale.toLevel((_states[deviceId] ?? const DeviceState.initial()).volume);
+  /// 设备音量键每次改变的硬件音量。
+  static const volumeKeyStep = 4;
+
+  /// 某台设备当前的硬件音量 0–64（测试用）。
+  int deviceVolumeOf(String deviceId) =>
+      _deviceVolumes[deviceId] ??
+      uiToDevice((_states[deviceId] ?? const DeviceState.initial()).volume);
 
   String? _currentId;
 
@@ -120,25 +125,28 @@ class MockDeviceService implements DeviceService {
   Future<void> setOutputMode(OutputMode mode) =>
       _updateState((s) => s.copyWith(outputMode: mode));
 
-  /// 界面音量换成级数下发，设备回传级数后再换回界面音量。
+  /// 界面音量用 [uiToDevice] 换成硬件音量下发；设备应答实际音量后再换回界面音量。
   @override
   Future<void> setVolume(int volume) {
     final id = _currentId;
     return _updateState((s) {
-      final ui = volume.clamp(0, VolumeScale.uiMax);
-      final level = VolumeScale.toLevel(ui);
-      if (id != null) _levels[id] = level;
-      return s.copyWith(volume: VolumeScale.toUi(level, current: ui));
+      final ui = volume.clamp(0, uiVolumeMax);
+      final ack = uiToDevice(ui); // 模拟设备：照单全收，应答实际值
+      if (id != null) _deviceVolumes[id] = ack;
+      return s.copyWith(volume: uiForDeviceVolume(ack, currentUi: ui));
     });
   }
 
-  /// 模拟设备上的物理按键把音量调到 [level] 级（NOTIFY_STATE）：界面显示 级数 × 6。
-  void pressVolumeButton(int level) {
+  /// 模拟设备上的音量键（NOTIFY_STATE）：硬件音量加减 [volumeKeyStep]，到 0 / 64 为止，
+  /// 界面显示 [deviceToUi] 的结果。
+  void pressVolumeKey({required bool up}) {
     final id = _currentId;
     if (id == null) return;
     final s = _states[id] ?? const DeviceState.initial();
-    _levels[id] = level.clamp(0, VolumeScale.maxLevel);
-    final next = s.copyWith(volume: VolumeScale.toUi(level, current: s.volume));
+    final device = (deviceVolumeOf(id) + (up ? volumeKeyStep : -volumeKeyStep))
+        .clamp(0, Protocol.maxVolume);
+    _deviceVolumes[id] = device;
+    final next = s.copyWith(volume: uiForDeviceVolume(device, currentUi: s.volume));
     _states[id] = next;
     _stateController.add(next);
   }

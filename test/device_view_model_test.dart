@@ -55,25 +55,26 @@ class _RecordingDeviceService implements DeviceService {
 }
 
 void main() {
-  testWidgets('拖动音量时每 100ms 最多调用一次 setVolume，松手再发最终值',
+  testWidgets('拖动音量：硬件音量变了才发，每 100ms 最多一次，松手再发最终值',
       (tester) async {
     final service = _RecordingDeviceService();
     final vm = DeviceViewModel(service);
 
+    // 设备当前界面 50 = 硬件 32。51 仍是 32，不发；52 是 33，立即发出。
     vm.onVolumeChangeStart(50);
     for (var v = 51; v <= 60; v++) {
       vm.onVolumeChanged(v.toDouble());
     }
-    expect(service.volumeCalls, [51], reason: '第一次立即发出，其余进入节流');
+    expect(service.volumeCalls, [52], reason: '第一次硬件音量变化立即发出，其余进入节流');
     expect(vm.sliderVolume, 60, reason: '滑块圆点跟手');
     expect(vm.volume, 50, reason: '数值仍以设备回传为准');
 
     await tester.pump(DeviceViewModel.volumeThrottle);
-    expect(service.volumeCalls, [51, 60], reason: '节流窗口结束时补发最新值');
+    expect(service.volumeCalls, [52, 60], reason: '节流窗口结束时补发最新值');
 
     vm.onVolumeChanged(70);
     vm.onVolumeChangeEnd(72);
-    expect(service.volumeCalls, [51, 60, 72]);
+    expect(service.volumeCalls, [52, 60, 72]);
 
     service.push(const DeviceState(outputMode: OutputMode.mid, volume: 72, isMuted: false));
     await tester.pump();
@@ -81,7 +82,34 @@ void main() {
     expect(vm.sliderVolume, 72);
 
     await tester.pump(const Duration(seconds: 1));
-    expect(service.volumeCalls, [51, 60, 72], reason: '松手后不再有排队的调用');
+    expect(service.volumeCalls, [52, 60, 72], reason: '松手后不再有排队的调用');
+
+    vm.dispose();
+    service.dispose();
+  });
+
+  testWidgets('换算后的硬件音量没变时，拖动中不发 SET_VOLUME', (tester) async {
+    final service = _RecordingDeviceService();
+    final vm = DeviceViewModel(service);
+
+    vm.onVolumeChangeStart(50);
+    vm.onVolumeChanged(51); // 51 → 32，和设备当前的 32 相同
+    await tester.pump(DeviceViewModel.volumeThrottle);
+    expect(service.volumeCalls, isEmpty);
+
+    vm.onVolumeChanged(52); // → 33
+    await tester.pump(DeviceViewModel.volumeThrottle);
+    vm.onVolumeChanged(53); // 仍是 33
+    await tester.pump(DeviceViewModel.volumeThrottle);
+    expect(service.volumeCalls, [52]);
+
+    vm.onVolumeChanged(51); // → 32，又变了
+    await tester.pump(DeviceViewModel.volumeThrottle);
+    expect(service.volumeCalls, [52, 51]);
+
+    vm.onVolumeChangeEnd(51);
+    expect(service.volumeCalls, [52, 51, 51], reason: '松手总是再发一次最终值');
+    await tester.pump(const Duration(seconds: 1));
 
     vm.dispose();
     service.dispose();
