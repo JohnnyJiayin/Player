@@ -9,7 +9,8 @@ class SharedPrefsDeviceHistoryStore implements DeviceHistoryStore {
   SharedPrefsDeviceHistoryStore({Future<SharedPreferences>? prefs})
       : _prefs = prefs ?? SharedPreferences.getInstance();
 
-  static const storageKey = 'device_history.v1';
+  /// v2 按系统设备标识保存（协议 v0.2：设备没有序列号）。v1 的记录不再读取。
+  static const storageKey = 'device_history.v2';
 
   final Future<SharedPreferences> _prefs;
 
@@ -29,9 +30,9 @@ class SharedPrefsDeviceHistoryStore implements DeviceHistoryStore {
 
   @override
   Future<void> upsert(DeviceHistoryEntry entry) async {
-    final byserial = {for (final e in await load()) e.serialNumber: e};
-    byserial[entry.serialNumber] = entry;
-    final list = sortByRecent(byserial.values).map((e) => e.toJson()).toList();
+    final byId = {for (final e in await load()) e.deviceId: e};
+    byId[entry.deviceId] = entry;
+    final list = sortByRecent(byId.values).map((e) => e.toJson()).toList();
     await (await _prefs).setString(storageKey, jsonEncode(list));
   }
 }

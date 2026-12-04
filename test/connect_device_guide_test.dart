@@ -46,7 +46,7 @@ void main() {
       devices: const [],
       history: InMemoryDeviceHistoryStore([
         DeviceHistoryEntry(
-            serialNumber: 'OLD-1', name: '卧室播放器', lastUsedAt: DateTime.utc(2026, 12, 1)),
+            deviceId: 'OLD-1', name: '卧室播放器', lastUsedAt: DateTime.utc(2026, 12, 1)),
       ]),
     );
     await tester.pumpWidget(_app(service, settings));
@@ -66,7 +66,7 @@ void main() {
 
   testWidgets('设备列表弹层里没有在线设备时也显示提示条', (tester) async {
     final service = MockDeviceService(devices: const [
-      Device(id: 'x', name: '书房播放器', serialNumber: 'S1', isOnline: false, battery: 10),
+      Device(id: 'x', name: '书房播放器', isOnline: false),
     ]);
     await tester.pumpWidget(_app(service, FakeSystemSettings()));
     await tester.pump();

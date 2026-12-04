@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import '../models/gain_level.dart';
+import '../models/output_mode.dart';
 import 'frame.dart';
 import 'messages.dart';
 import 'protocol_constants.dart';
@@ -44,7 +44,7 @@ class ProtocolStatusException extends ProtocolException {
   final ProtocolStatus status;
   final int statusCode;
 
-  /// SET_GAIN → [GainResult]，SET_VOLUME → int，SET_MUTE → bool，GET_STATE → [DeviceStatus]。
+  /// SET_GAIN → [OutputMode]，SET_VOLUME → int，SET_MUTE → bool，GET_STATE → [DeviceStatus]。
   final Object? current;
 
   @override
@@ -72,14 +72,9 @@ sealed class HandshakeResult {
 
 /// 确认是我方设备，可以控制。
 class HandshakeOk extends HandshakeResult {
-  const HandshakeOk({
-    required this.info,
-    required this.serial,
-    required this.status,
-  });
+  const HandshakeOk({required this.info, required this.status});
 
   final DeviceInfo info;
-  final String serial;
   final DeviceStatus status;
 }
 
@@ -137,17 +132,18 @@ class ProtocolClient {
   int _nextSeq = 1;
   bool _closed = false;
 
-  /// 设备主动上报（NOTIFY_STATE / NOTIFY_BATTERY）。
+  /// 设备主动上报（NOTIFY_STATE）。
   Stream<DeviceNotification> get notifications => _notifications.stream;
 
   bool get isClosed => _closed;
 
   // ---------------------------------------------------------- 第 8 节：建立控制
 
-  /// 按第 8 节的顺序识别设备：GET_DEVICE_INFO → GET_SERIAL → GET_STATE。
+  /// 按第 8 节的顺序识别设备：GET_DEVICE_INFO → GET_STATE。
   ///
+  /// 设备没有序列号（Q7），本地设备列表用系统设备标识，不在这里读。
   /// [minFirmware]：低于此版本的固件当作需要升级（具体最低版本待定，见 PRD D-08）。
-  /// GET_SERIAL / GET_STATE 失败时照常抛异常，由调用方决定重试还是标为离线。
+  /// GET_STATE 失败时照常抛异常，由调用方决定重试还是标为离线。
   Future<HandshakeResult> handshake({FirmwareVersion? minFirmware}) async {
     final DeviceInfo info;
     try {
@@ -171,9 +167,8 @@ class ProtocolClient {
           info: info);
     }
 
-    final serial = await getSerial();
     final status = await getState();
-    return HandshakeOk(info: info, serial: serial, status: status);
+    return HandshakeOk(info: info, status: status);
   }
 
   // ---------------------------------------------------------- 第 5 节：指令
@@ -181,16 +176,17 @@ class ProtocolClient {
   Future<DeviceInfo> getDeviceInfo() =>
       _call(Cmd.getDeviceInfo, const [], DeviceInfo.decode);
 
-  Future<String> getSerial() => _call(Cmd.getSerial, const [], SerialCodec.decode);
-
+  /// GET_STATE（5.2）：输出模式、音量 0–64、静音。
   Future<DeviceStatus> getState() =>
       _call(Cmd.getState, const [], DeviceStatus.decode);
 
-  /// 返回切换后的实际档位和当前音量。
-  Future<GainResult> setGain(GainLevel gain) =>
-      _call(Cmd.setGain, [GainCodec.encode(gain)], GainResult.decode);
+  /// SET_GAIN（5.3）：设置输出模式（增益 L/M/H 或 LO），返回切换后的实际模式。不改变音量（Q2）。
+  Future<OutputMode> setOutputMode(OutputMode mode) =>
+      _call(Cmd.setGain, [OutputModeCodec.encode(mode)], GainAckCodec.decode);
 
-  /// [volume] 必须在 0–100。返回设备实际设置的音量（可能因硬件级数和请求值略有不同）。
+  /// SET_VOLUME（5.4）：[volume] 必须在 0–64。返回设备实际设置的音量 0–64。
+  ///
+  /// 拖动刻度时只在换算后的硬件音量变化时调用，每 100ms 最多一次（第 7.2 节），由调用方节流。
   Future<int> setVolume(int volume) {
     RangeError.checkValueInInterval(volume, 0, Protocol.maxVolume, 'volume');
     return _call(Cmd.setVolume, [volume], VolumeCodec.decode);

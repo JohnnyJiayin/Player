@@ -108,7 +108,7 @@ class _DeviceTile extends StatelessWidget {
             StatusDot(isOnline: online, size: 7),
             const SizedBox(width: 6),
             Text(
-              '${online ? '在线' : '离线'} · ${device.serialNumber}',
+              online ? '在线' : '离线',
               style: textTheme.bodySmall?.copyWith(color: AppColors.textSecondary),
             ),
           ],

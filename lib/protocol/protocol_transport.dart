@@ -1,10 +1,12 @@
 import 'dart:typed_data';
 
+import 'protocol_constants.dart';
+
 /// App 和设备之间的一条透传通道（第 2 节）。
 ///
-/// 真实实现基于 BLE：[write] 写 RX 特征值（Write Without Response），
-/// [incoming] 是 TX 特征值的 Notify。实现方负责在 [incoming] 可用之前先打开 Notify。
-/// 透传 Service / RX / TX 的 UUID 在 `lib/ble/ble_uuids.dart`，这里不涉及。
+/// 真实实现基于 BLE：透传 Service 是 [Protocol.serviceUuid]，
+/// [write] 写 RX 特征值 [Protocol.rxUuid]（Write Without Response），
+/// [incoming] 是 TX 特征值 [Protocol.txUuid] 的 Notify。实现方负责在 [incoming] 可用之前先打开 Notify。
 ///
 /// 测试和联调前开发用 [SimulatedDsp]。
 abstract class ProtocolTransport {

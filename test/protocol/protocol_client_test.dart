@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:bt_remote/models/gain_level.dart';
+import 'package:bt_remote/models/output_mode.dart';
 import 'package:bt_remote/protocol/frame.dart';
 import 'package:bt_remote/protocol/messages.dart';
 import 'package:bt_remote/protocol/protocol_client.dart';
@@ -34,17 +34,14 @@ void main() {
   });
 
   group('第 8 节：建立控制', () {
-    test('新固件：识别为我方设备，读到序列号和当前状态', () async {
+    test('新固件：识别为我方设备，读到当前状态；不再读序列号', () async {
       final r = await client.handshake();
       expect(r, isA<HandshakeOk>());
       final ok = r as HandshakeOk;
       expect(ok.info.model, DeviceModel.forms);
-      expect(ok.serial, 'BTP24050012');
-      expect(ok.status.gain, GainLevel.mid);
-      expect(ok.status.volume, 50);
-      expect(ok.status.battery, 85);
-      expect(dsp.received.map((f) => f.cmd),
-          [Cmd.getDeviceInfo, Cmd.getSerial, Cmd.getState]);
+      expect(ok.status,
+          const DeviceStatus(outputMode: OutputMode.mid, volume: 32, isMuted: false));
+      expect(dsp.received.map((f) => f.cmd), [Cmd.getDeviceInfo, Cmd.getState]);
     });
 
     test('旧固件（不回应答）→ 需要升级固件', () async {
@@ -87,67 +84,87 @@ void main() {
 
   group('第 5 节：设置指令', () {
     test('SET_GAIN / SET_VOLUME / SET_MUTE 返回设备回传的值', () async {
-      expect(await client.setGain(GainLevel.high),
-          const GainResult(gain: GainLevel.high, volume: 50));
-      expect(await client.setVolume(72), 72);
+      expect(await client.setOutputMode(OutputMode.high), OutputMode.high);
+      expect(await client.setVolume(12), 12);
       expect(await client.setMute(true), isTrue);
-      expect(dsp.status.isMuted, isTrue);
+      expect(dsp.status,
+          const DeviceStatus(outputMode: OutputMode.high, volume: 12, isMuted: true));
     });
 
-    test('静音不改变音量，取消静音后音量不变（5.6）', () async {
-      await client.setVolume(30);
+    test('GET_STATE 读到设备当前的输出模式、音量、静音（C-01）', () async {
+      dsp.pressButtons(outputMode: OutputMode.lineOut, volume: 3, muted: true);
+      expect(await client.getState(),
+          const DeviceStatus(outputMode: OutputMode.lineOut, volume: 3, isMuted: true));
+    });
+
+    test('设备音量键每次 ±4，到 0 / 64 为止（第 5 节）', () async {
+      await client.setVolume(60);
+      dsp.pressVolumeKey(up: true);
+      expect((await client.getState()).volume, 64);
+      dsp.pressVolumeKey(up: true);
+      expect((await client.getState()).volume, 64);
+      dsp.pressVolumeKey(up: false);
+      expect((await client.getState()).volume, 60);
+      await client.setVolume(2);
+      dsp.pressVolumeKey(up: false);
+      expect((await client.getState()).volume, 0);
+    });
+
+    test('静音不改变音量，取消静音后音量不变（5.5）', () async {
+      await client.setVolume(5);
       await client.setMute(true);
       await client.setMute(false);
-      expect((await client.getState()).volume, 30);
+      expect((await client.getState()).volume, 5);
     });
 
-    test('音量越界在 App 端就拦下，不发给设备', () async {
-      expect(() => client.setVolume(101), throwsRangeError);
+    test('音量 0–64：两端都能设，越界在 App 端就拦下，不发给设备', () async {
+      expect(await client.setVolume(0), 0);
+      expect(await client.setVolume(64), 64);
+      dsp.received.clear();
+      expect(() => client.setVolume(65), throwsRangeError);
       expect(() => client.setVolume(-1), throwsRangeError);
       expect(dsp.received, isEmpty);
     });
 
-    test('Q4：97–100 原样回传用于显示，实际输出停在 96', () async {
-      expect(await client.setVolume(96), 96);
-      expect(dsp.effectiveVolume, 96);
-      for (final v in [97, 98, 100]) {
-        expect(await client.setVolume(v), v);
-        expect(dsp.effectiveVolume, 96);
+    test('设备回 01（参数超出范围）：异常里带回当前音量', () async {
+      final t = _ManualTransport();
+      final c = ProtocolClient(t, timeout: shortTimeout);
+      final pending = c.setVolume(16);
+      await Future<void>.delayed(Duration.zero);
+      t.reply(t.sent.single, [ProtocolStatus.outOfRange.code, 9]);
+      await expectLater(
+        pending,
+        throwsA(isA<ProtocolStatusException>()
+            .having((e) => e.status, 'status', ProtocolStatus.outOfRange)
+            .having((e) => e.current, 'current', 9)),
+      );
+      await c.close();
+    });
+
+    test('Q2：增益和音量互相独立，切换输出模式不改变音量', () async {
+      await client.setVolume(11);
+      for (final g in [OutputMode.low, OutputMode.high, OutputMode.lineOut, OutputMode.mid]) {
+        expect(await client.setOutputMode(g), g);
+        expect((await client.getState()).volume, 11);
       }
-      expect((await client.getState()).volume, 100);
-      expect(await client.setVolume(37), 37);
-      expect(dsp.effectiveVolume, 37);
     });
 
-    test('Q2：每档各记一个音量，SET_GAIN 应答带回该档的音量', () async {
-      await client.setVolume(20); // M 档
-      expect((await client.setGain(GainLevel.high)).volume, 50);
-      await client.setVolume(80); // H 档
-      expect(await client.setGain(GainLevel.mid),
-          const GainResult(gain: GainLevel.mid, volume: 20));
-      expect((await client.getState()).volume, 20);
-      expect((await client.setGain(GainLevel.high)).volume, 80);
-    });
-
-    test('Q2：设备按键切档，上报里带的是新档位的音量', () async {
-      await client.setVolume(15); // M 档
-      await client.setGain(GainLevel.low);
-      final next = client.notifications.first;
-      dsp.pressButtons(gain: GainLevel.mid);
-      final n = await next as StateChanged;
-      expect(n.state.gain, GainLevel.mid);
-      expect(n.state.volume, 15);
+    test('Q3：LO 和增益二选一，切到 LO 后再切回增益档位', () async {
+      expect(await client.setOutputMode(OutputMode.lineOut), OutputMode.lineOut);
+      expect((await client.getState()).outputMode, OutputMode.lineOut);
+      expect(await client.setOutputMode(OutputMode.low), OutputMode.low);
+      expect((await client.getState()).outputMode, OutputMode.low);
     });
 
     test('连续发多条不等应答，按序号各自对上（7.2）', () async {
       final results = await Future.wait<Object>([
         client.setVolume(10),
-        client.setGain(GainLevel.lo),
+        client.setOutputMode(OutputMode.lineOut),
         client.setMute(true),
         client.getState(),
       ]);
       expect(results[0], 10);
-      expect((results[1] as GainResult).gain, GainLevel.lo);
+      expect(results[1], OutputMode.lineOut);
       expect(results[2], true);
       expect((results[3] as DeviceStatus).isMuted, isTrue);
       expect(dsp.received.map((f) => f.seq), [1, 2, 3, 4]);
@@ -157,25 +174,24 @@ void main() {
   group('第 7 节：状态码与重发', () {
     test('设备忙（04）：200ms 后用原序号重发一次，成功', () async {
       dsp.injectStatus(ProtocolStatus.busy);
-      expect(await client.setVolume(40), 40);
+      expect(await client.setVolume(14), 14);
       expect(dsp.received.map((f) => f.seq), [1, 1]);
     });
 
     test('连续两次设备忙：只重发一次，然后报错', () async {
       dsp.injectStatus(ProtocolStatus.busy, times: 2);
       await expectLater(
-        client.setVolume(40),
+        client.setVolume(14),
         throwsA(isA<ProtocolStatusException>()
             .having((e) => e.status, 'status', ProtocolStatus.busy)
-            .having((e) => e.current, 'current', 50)),
+            .having((e) => e.current, 'current', 32)),
       );
       expect(dsp.received, hasLength(2));
     });
 
     test('请求在传输中损坏：设备回 ERROR(03)，App 用原序号重发一次', () async {
       dsp.corruptNextRequest();
-      expect(await client.setGain(GainLevel.low),
-          const GainResult(gain: GainLevel.low, volume: 50));
+      expect(await client.setOutputMode(OutputMode.low), OutputMode.low);
       expect(dsp.corruptedCount, 1);
       expect(dsp.received.single.seq, 1);
     });
@@ -183,9 +199,9 @@ void main() {
     test('参数超出范围（01）：异常里带设备当前值，供界面恢复', () async {
       dsp.injectStatus(ProtocolStatus.outOfRange);
       await expectLater(
-        client.setGain(GainLevel.high),
-        throwsA(isA<ProtocolStatusException>().having((e) => e.current,
-            'current', const GainResult(gain: GainLevel.mid, volume: 50))),
+        client.setOutputMode(OutputMode.high),
+        throwsA(isA<ProtocolStatusException>()
+            .having((e) => e.current, 'current', OutputMode.mid)),
       );
     });
 
@@ -204,45 +220,75 @@ void main() {
     test('应答在传输中损坏：App 丢弃，等到超时', () async {
       dsp.corruptNextReply();
       await expectLater(
-          client.setVolume(40), throwsA(isA<ProtocolTimeoutException>()));
+          client.setVolume(4), throwsA(isA<ProtocolTimeoutException>()));
+    });
+
+    test('应答丢了：超时；设备其实已执行，下一条照常', () async {
+      dsp.dropReplies();
+      await expectLater(
+          client.setVolume(6), throwsA(isA<ProtocolTimeoutException>()));
+      expect(dsp.status.volume, 6);
+      expect(await client.getState(),
+          const DeviceStatus(outputMode: OutputMode.mid, volume: 6, isMuted: false));
+    });
+
+    test('设备不认识的指令码：回“指令码 + 0x80”和状态码 02', () async {
+      final d = SimulatedDsp();
+      final reply = d.incoming.map(Frame.decode).first;
+      await d.write(Frame(seq: 7, cmd: 0x20).encode());
+      final r = await reply;
+      expect(r.cmd, 0xA0);
+      expect(r.seq, 7);
+      expect(r.payload, [ProtocolStatus.unsupportedCommand.code]);
+      d.dispose();
     });
 
     test('超时后才到的应答被忽略，不会被错配给下一条请求', () async {
       final t = _ManualTransport();
       final c = ProtocolClient(t, timeout: shortTimeout);
       await expectLater(c.setVolume(10), throwsA(isA<ProtocolTimeoutException>()));
-      final second = c.setVolume(20);
+      final second = c.setVolume(12);
       await Future<void>.delayed(Duration.zero);
       t.reply(t.sent[0], [0, 10]); // 第 1 条迟到的应答（序号 01）
-      t.reply(t.sent[1], [0, 20]); // 第 2 条的应答（序号 02）
-      expect(await second, 20);
+      t.reply(t.sent[1], [0, 12]); // 第 2 条的应答（序号 02）
+      expect(await second, 12);
       await c.close();
     });
   });
 
   group('第 6 节：主动上报', () {
-    test('设备按键 → NOTIFY_STATE', () async {
+    test('设备按键 → NOTIFY_STATE，带完整的输出模式、音量、静音', () async {
       final next = client.notifications.first;
-      dsp.pressButtons(gain: GainLevel.lo, volume: 40);
+      dsp.pressButtons(outputMode: OutputMode.lineOut, volume: 10);
       final n = await next as StateChanged;
-      expect(n.state.gain, GainLevel.lo);
-      expect(n.state.volume, 40);
+      expect(n.status,
+          const DeviceStatus(outputMode: OutputMode.lineOut, volume: 10, isMuted: false));
     });
 
-    test('电量变化 → NOTIFY_BATTERY，FF 解成未知', () async {
-      final events = client.notifications.take(2).toList();
-      dsp.reportBattery(30, charging: true);
-      dsp.reportBattery(null);
-      final list = await events;
-      expect((list[0] as BatteryChanged).battery, 30);
-      expect((list[0] as BatteryChanged).isCharging, isTrue);
-      expect((list[1] as BatteryChanged).battery, isNull);
+    test('按键切换输出模式：上报里的音量不变（Q2）', () async {
+      await client.setVolume(13);
+      final next = client.notifications.first;
+      dsp.pressButtons(outputMode: OutputMode.high);
+      expect((await next as StateChanged).status.volume, 13);
+    });
+
+    test('v0.1 的电量上报（41）被忽略，不会报错', () async {
+      final t = _ManualTransport();
+      final c = ProtocolClient(t, timeout: shortTimeout);
+      final got = <DeviceNotification>[];
+      c.notifications.listen(got.add);
+      t.push(Frame(seq: 0, cmd: 0x41, payload: [30, 1]));
+      t.push(Frame(seq: 0, cmd: Cmd.notifyState, payload: [0, 2, 0]));
+      await Future<void>.delayed(Duration.zero);
+      expect(got, hasLength(1));
+      expect((got.single as StateChanged).status.volume, 2);
+      await c.close();
     });
 
     test('上报不会被当成应答', () async {
-      final pending = client.setVolume(66);
-      dsp.pressButtons(volume: 10);
-      expect(await pending, 66);
+      final pending = client.setVolume(16);
+      dsp.pressButtons(volume: 1);
+      expect(await pending, 16);
     });
   });
 
@@ -269,6 +315,22 @@ void main() {
       await expectLater(pending, throwsA(isA<ProtocolClosedException>()));
       expect(c.isClosed, isTrue);
       await expectLater(c.getState(), throwsA(isA<ProtocolClosedException>()));
+    });
+
+    test('断开后重连：新建客户端重新握手，读到断开前的设置（断电保存）', () async {
+      await client.setOutputMode(OutputMode.lineOut);
+      await client.setVolume(15);
+      await dsp.disconnect();
+      expect(client.isClosed, isTrue);
+      await expectLater(dsp.write(Frame(seq: 1, cmd: Cmd.getState).encode()),
+          throwsStateError);
+
+      dsp.reconnect();
+      final again = connect(dsp);
+      final r = await again.handshake() as HandshakeOk;
+      expect(r.status,
+          const DeviceStatus(outputMode: OutputMode.lineOut, volume: 15, isMuted: false));
+      await again.close();
     });
   });
 }
@@ -309,4 +371,7 @@ class _ManualTransport implements ProtocolTransport {
         cmd: Cmd.responseOf(request.cmd),
         payload: payload,
       ).encode());
+
+  /// 设备主动发一帧（上报）。
+  void push(Frame frame) => _controller.add(frame.encode());
 }

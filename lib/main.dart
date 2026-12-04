@@ -11,6 +11,7 @@ import 'services/app_settings_system_settings.dart';
 import 'services/mock_auth_service.dart';
 import 'services/mock_chat_service.dart';
 import 'services/mock_device_service.dart';
+import 'services/device_name_store.dart';
 import 'services/shared_prefs_device_history_store.dart';
 import 'theme/app_theme.dart';
 
@@ -30,9 +31,11 @@ void main() {
 
   runApp(
     BtRemoteApp(
-      // 启动时从本机历史记录恢复设备（D-06）；设备本身仍是 Mock。
-      createDeviceService: () =>
-          MockDeviceService(history: SharedPrefsDeviceHistoryStore()),
+      // 启动时从本机恢复历史设备（D-06）和本地名称（D-10）；设备本身仍是 Mock。
+      createDeviceService: () => MockDeviceService(
+        history: SharedPrefsDeviceHistoryStore(),
+        names: SharedPrefsDeviceNameStore(),
+      ),
       createAuthService: () => api == null
           ? MockAuthService()
           : ApiAuthService(api, SignInWithAppleProvider()),

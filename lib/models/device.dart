@@ -6,31 +6,36 @@ class Device {
   const Device({
     required this.id,
     required this.name,
-    required this.serialNumber,
     required this.isOnline,
-    required this.battery,
-  }) : assert(battery >= 0 && battery <= 100);
+    this.localName,
+  });
 
+  /// 系统提供的设备标识：Android 为 MAC 地址，iOS 为系统分配的外设 UUID。
+  ///
+  /// 设备没有序列号（协议 v0.2 第 8 节、PRD D-06），所以用它区分设备。
+  /// iOS 的外设 UUID 每台手机各不相同，只能在本机使用，不要上传或跨设备比较。
   final String id;
+
+  /// 蓝牙名称（如 FORMS）。多台设备可能同名。
   final String name;
-  final String serialNumber;
   final bool isOnline;
 
-  /// 电量，0–100。
-  final int battery;
+  /// 用户在本机设置的名称（PRD D-10）；没设置时为 null。
+  final String? localName;
+
+  /// 界面上显示的名称：优先本地名称。
+  String get displayName => localName ?? name;
 
   Device copyWith({
     String? name,
-    String? serialNumber,
     bool? isOnline,
-    int? battery,
+    String? Function()? localName,
   }) {
     return Device(
       id: id,
       name: name ?? this.name,
-      serialNumber: serialNumber ?? this.serialNumber,
       isOnline: isOnline ?? this.isOnline,
-      battery: battery ?? this.battery,
+      localName: localName != null ? localName() : this.localName,
     );
   }
 
@@ -39,14 +44,13 @@ class Device {
       other is Device &&
       other.id == id &&
       other.name == name &&
-      other.serialNumber == serialNumber &&
       other.isOnline == isOnline &&
-      other.battery == battery;
+      other.localName == localName;
 
   @override
-  int get hashCode => Object.hash(id, name, serialNumber, isOnline, battery);
+  int get hashCode => Object.hash(id, name, isOnline, localName);
 
   @override
   String toString() =>
-      'Device($id, $name, online: $isOnline, battery: $battery)';
+      'Device($id, $name${localName == null ? '' : ' / $localName'}, online: $isOnline)';
 }

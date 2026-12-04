@@ -21,9 +21,9 @@ flutter test
 lib/
   main.dart                 组合根：唯一创建 Mock 实现的地方
   app.dart                  Provider 注入 + MaterialApp（固定深色）
-  models/                   Device、GainLevel、DeviceState、ChatMessage
+  models/                   Device、OutputMode、DeviceState、ChatMessage
   services/                 DeviceService / ChatService 抽象类 + Mock 实现
-  protocol/                 BLE 控制协议 v0.1 的 App 端实现（纯 Dart，不依赖 BLE 库）
+  protocol/                 BLE 控制协议 v0.3 的 App 端实现（纯 Dart，不依赖 BLE 库）
   ble/                      BLE 基础层：flutter_blue_plus 封装、透传通道（还没接进 main.dart）
   viewmodels/               DeviceViewModel、ChatViewModel（只依赖抽象类）
   views/                    控制主页、设备列表弹层、客服聊天页
@@ -33,7 +33,9 @@ lib/
 
 ## Mock 行为
 
-- 设备：2 台在线（FORMS、便携播放器）、1 台离线（书房播放器）。在设备列表里选离线设备即可看到离线状态。
+- 设备：2 台在线（FORMS、便携播放器）、1 台离线（书房播放器），用 MAC 地址形式的系统设备标识区分（设备没有序列号）。在设备列表里选离线设备即可看到离线状态。设备没有电量检测，界面不显示电量。
+- 输出模式：旋钮四档 L / M / H / LO。增益和音量互相独立，切换输出模式不改变音量。
+- 音量：界面 0–100，硬件 0–64（设备按键每次跳 4），只在 `protocol/volume_scale.dart` 里换算（整数运算）：发给设备 `uiToDevice` = `(ui * 64) ~/ 100`（向下取整）；设备回传 `deviceToUi` = `(device * 100 + 63) ~/ 64`（向上取整）。设备回传值和界面当前值换算结果相同时保留界面的值（调到 78 → 发 49 → 仍显示 78）；否则显示 `deviceToUi`（设备按键调到 53 → 显示 83）。拖动时只在换算后的硬件音量变化时下发，每 100ms 最多一次，松手再发一次最终值。Mock 设备初始硬件音量 32（界面 50）。
 - set 调用 100ms 后通过 Stream 回传新状态，界面只显示回传的值。
 - 聊天：预置 4 条历史消息（其中 1 条未读，主页显示红点）。发送约 600ms 后得到结果，20% 概率失败（红色感叹号，点击重发）；成功的消息发出 1 秒后客服自动回复。
 
@@ -43,20 +45,21 @@ lib/
 
 ## 控制协议（protocol/）
 
-对应《播放器遥控 BLE 控制协议 v0.1（草案）》，章节号在代码注释里标出。
+对应《播放器遥控 BLE 控制协议 v0.3（草案）》，章节号在代码注释里标出。
 
 | 文件 | 内容 |
 | --- | --- |
-| `protocol_constants.dart` | 帧头、指令码、状态码、型号、超时等常量 |
+| `protocol_constants.dart` | 帧头、指令码、状态码、型号、超时、透传 UUID（`FFE0` / `FFE2` / `FFE1`）、蓝牙名称 `FORMS` 等常量 |
 | `crc8.dart` / `frame.dart` | CRC-8/SMBUS、帧编解码、字节流切帧（`FrameDecoder`） |
-| `messages.dart` | 各指令数据部分 ↔ `GainLevel` / `DeviceState` 等模型 |
-| `protocol_transport.dart` | 透传通道抽象：BLE 实现以后写 RX、听 TX Notify |
+| `messages.dart` | 各指令数据部分 ↔ `OutputMode` / `DeviceStatus`（输出模式、音量 0–64、静音）等模型 |
+| `protocol_transport.dart` | 透传通道抽象：BLE 实现写 RX、听 TX Notify |
+| `volume_scale.dart` | 界面 0–100 ↔ 硬件 0–64 的换算（`uiToDevice` / `deviceToUi` / `uiForDeviceVolume`），App 里唯一做换算的地方 |
 | `protocol_client.dart` | 序号分配、按序号匹配应答、2 秒超时、03/04 自动重发、主动上报、第 8 节握手 |
-| `simulated_dsp.dart` | 按协议应答的模拟设备：每档各记一个音量；音量 0–100 原样回传，实际只到 96（2026-12-03 确认） |
+| `simulated_dsp.dart` | 按协议应答的模拟设备：增益和音量互相独立，音量 0–64（初始 32，按键 ±4），没有电量和序列号（2026-12-04 硬件方答复）；能模拟旧固件、指令超时、断开重连 |
 
 `test/protocol/frame_test.dart` 把协议文档里的全部示例帧当作测试向量，文档改示例时要同步改这里。
 
-还没接到 `DeviceService` 上：透传 UUID、设备识别方式等要等硬件方回复（协议文档第 9 节）。
+还没接到 `DeviceService` 上。协议里的音量是 0–64，界面是 0–100，接入时用 `volume_scale.dart` 换算（`MockDeviceService` 已经按这个方式模拟）。
 
 ## 后端（server/）
 
@@ -72,7 +75,7 @@ CI（`.github/workflows/`）：`flutter.yml` 跑 `flutter analyze`、`flutter te
 
 | 文件 | 内容 |
 | --- | --- |
-| `ble_uuids.dart` | 透传 Service / RX / TX 的 UUID（协议 v0.2 第 2 节）：Service `FFE0`，RX 写 `FFE2`，TX 通知 `FFE1` |
+| `ble_uuids.dart` | `BleServiceIds`：默认取 `Protocol` 里的透传 UUID（协议 v0.2 第 2 节），测试里可以换成别的 |
 | `ble_central.dart` | `BleCentral` 抽象：蓝牙状态、系统已连接设备、连接/断开事件、发现服务、Notify、Write Without Response |
 | `flutter_blue_plus_central.dart` | `BleCentral` 的真实实现，整个 App 只有这个文件 import flutter_blue_plus |
 | `ble_protocol_transport.dart` | `ProtocolTransport` 的 BLE 实现：连接 → 发现服务 → 先打开 TX 通知 → 之后才写 RX；断开后再写抛 `BleDisconnectedException` |
@@ -81,7 +84,7 @@ CI（`.github/workflows/`）：`flutter.yml` 跑 `flutter analyze`、`flutter te
 
 flutter_blue_plus 锁定在 1.36.8：这是最后一个 BSD-3 许可的版本，2.x 起改为非营利免费、商业使用需付费的许可，并要求在代码里声明许可类型。升级前需要项目负责人确认许可。
 
-UUID 到了之后：在 `ble_uuids.dart` 填上常量，写一个基于 `BleCentral` + `ProtocolClient` 的 `DeviceService`，在 `main.dart` 里替换 `MockDeviceService`。
+下一步：写一个基于 `BleCentral` + `ProtocolClient` 的 `DeviceService`（先按蓝牙名称 `FORMS` 筛选，再用 GET_DEVICE_INFO 确认），在 `main.dart` 里替换 `MockDeviceService`。
 
 ## 连后端（API_BASE_URL）
 

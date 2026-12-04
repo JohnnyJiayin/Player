@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../models/gain_level.dart';
+import '../models/output_mode.dart';
 import '../theme/app_theme.dart';
 import '../viewmodels/auth_view_model.dart';
 import '../viewmodels/chat_view_model.dart';
@@ -23,7 +23,7 @@ class HomePage extends StatelessWidget {
   const HomePage({super.key});
 
   static final List<String> _gainLabels = [
-    for (final g in GainLevel.values) g.label,
+    for (final m in OutputMode.values) m.label,
   ];
 
   @override
@@ -93,10 +93,10 @@ class HomePage extends StatelessWidget {
                             child: GainKnob(
                               size: size,
                               labels: _gainLabels,
-                              selectedIndex: vm.gain.index,
+                              selectedIndex: vm.outputMode.index,
                               enabled: !offline,
                               onChanged: (i) =>
-                                  vm.setGain(GainLevel.values[i]),
+                                  vm.setOutputMode(OutputMode.values[i]),
                             ),
                           ),
                         );

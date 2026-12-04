@@ -3,8 +3,9 @@ import 'dart:typed_data';
 import 'package:bt_remote/ble/ble_central.dart';
 import 'package:bt_remote/ble/ble_protocol_transport.dart';
 import 'package:bt_remote/ble/ble_uuids.dart';
-import 'package:bt_remote/models/gain_level.dart';
+import 'package:bt_remote/models/output_mode.dart';
 import 'package:bt_remote/protocol/protocol_client.dart';
+import 'package:bt_remote/protocol/protocol_constants.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_ble_central.dart';
@@ -28,7 +29,7 @@ void main() {
     final client = ProtocolClient(t, timeout: const Duration(milliseconds: 300));
     await client.getDeviceInfo();
 
-    expect(central.calls, containsAll(['listen:${BleUuids.tx}', 'notify:${BleUuids.tx}:true', 'write:${BleUuids.rx}']));
+    expect(central.calls, containsAll(['listen:${Protocol.txUuid}', 'notify:${Protocol.txUuid}:true', 'write:${Protocol.rxUuid}']));
     await client.close();
     await t.close();
   });
@@ -51,11 +52,10 @@ void main() {
 
     final r = await client.handshake();
     expect(r, isA<HandshakeOk>());
-    expect((r as HandshakeOk).serial, central.dsp.serial);
+    expect((r as HandshakeOk).status, central.dsp.status);
 
-    final gain = await client.setGain(GainLevel.high);
-    expect(gain.gain, GainLevel.high);
-    expect(await client.setVolume(30), central.dsp.status.volume);
+    expect(await client.setOutputMode(OutputMode.high), OutputMode.high);
+    expect(await client.setVolume(12), central.dsp.status.volume);
     expect(await client.setMute(true), isTrue);
     await client.close();
     await t.close();

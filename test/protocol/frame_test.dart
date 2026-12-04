@@ -1,4 +1,4 @@
-import 'package:bt_remote/models/gain_level.dart';
+import 'package:bt_remote/models/output_mode.dart';
 import 'package:bt_remote/protocol/crc8.dart';
 import 'package:bt_remote/protocol/frame.dart';
 import 'package:bt_remote/protocol/messages.dart';
@@ -9,17 +9,19 @@ List<int> bytes(String hexString) => [
       for (final s in hexString.split(' ')) int.parse(s, radix: 16),
     ];
 
-/// 协议文档 v0.1 里的全部示例帧。文档改了示例，这里同步改。
+/// 协议文档 v0.2 里的全部示例帧。文档改了示例，这里同步改。
+///
+/// 3.2 节的两帧文档里只有文字说明（音量 8，序号 05），字节是按第 3 节算出来的。
 const docVectors = <String, String>{
-  '3.2 SET_VOLUME 60 请求': 'A5 5A 01 05 11 01 3C 44',
-  '3.2 SET_VOLUME 应答': 'A5 5A 01 05 91 02 00 3C E6',
+  '3.2 SET_VOLUME 8 请求': 'A5 5A 01 05 11 01 08 C8',
+  '3.2 SET_VOLUME 应答': 'A5 5A 01 05 91 02 00 08 6A',
   '5.1 GET_DEVICE_INFO 请求': 'A5 5A 01 01 01 00 68',
   '5.1 GET_DEVICE_INFO 应答': 'A5 5A 01 01 81 06 00 01 01 01 00 00 6E',
-  '5.3 GET_STATE 请求': 'A5 5A 01 02 03 00 FF',
-  '5.3 GET_STATE 应答': 'A5 5A 01 02 83 06 00 01 32 00 55 00 76',
-  '5.4 SET_GAIN H 请求': 'A5 5A 01 06 10 01 02 AF',
-  '5.4 SET_GAIN 应答': 'A5 5A 01 06 90 03 00 02 3C 28',
-  '6.1 NOTIFY_STATE': 'A5 5A 01 00 40 03 03 28 00 96',
+  '5.2 GET_STATE 请求': 'A5 5A 01 02 03 00 FF',
+  '5.2 GET_STATE 应答': 'A5 5A 01 02 83 04 00 01 08 00 71',
+  '5.3 SET_GAIN H 请求': 'A5 5A 01 06 10 01 02 AF',
+  '5.3 SET_GAIN 应答': 'A5 5A 01 06 90 02 00 02 EC',
+  '6.1 NOTIFY_STATE': 'A5 5A 01 00 40 03 03 0A 00 12',
 };
 
 void main() {
@@ -40,9 +42,13 @@ void main() {
       });
     }
 
-    test('3.2：音量 60，序号 05 编出来就是文档里的字节', () {
-      final f = Frame(seq: 0x05, cmd: Cmd.setVolume, payload: [60]);
-      expect(hex(f.encode()), docVectors['3.2 SET_VOLUME 60 请求']);
+    test('3.2：音量 8，序号 05 编出来就是文档里的字节；应答解出音量 8', () {
+      final f = Frame(seq: 0x05, cmd: Cmd.setVolume, payload: [8]);
+      expect(hex(f.encode()), docVectors['3.2 SET_VOLUME 8 请求']);
+      final ack = Frame.decode(bytes(docVectors['3.2 SET_VOLUME 应答']!));
+      expect(ack.cmd, Cmd.responseOf(Cmd.setVolume));
+      expect(ack.payload.first, 0x00);
+      expect(VolumeCodec.decode(ack.payload.sublist(1)), 8);
     });
 
     test('5.1 应答：Forms，协议 1，固件 1.0.0', () {
@@ -54,33 +60,27 @@ void main() {
       expect(info.firmware, const FirmwareVersion(1, 0, 0));
     });
 
-    test('5.3 应答：M 档、音量 50、未静音、电量 85%、未充电', () {
-      final f = Frame.decode(bytes(docVectors['5.3 GET_STATE 应答']!));
+    test('5.2 应答：增益 M、音量 8、未静音（4 个字段，没有电量）', () {
+      final f = Frame.decode(bytes(docVectors['5.2 GET_STATE 应答']!));
+      expect(f.payload, hasLength(4));
       expect(
         DeviceStatus.decode(f.payload.sublist(1)),
-        const DeviceStatus(
-          gain: GainLevel.mid,
-          volume: 50,
-          isMuted: false,
-          battery: 85,
-          isCharging: false,
-        ),
+        const DeviceStatus(outputMode: OutputMode.mid, volume: 8, isMuted: false),
       );
     });
 
-    test('5.4 应答：H 档、音量 60', () {
-      final f = Frame.decode(bytes(docVectors['5.4 SET_GAIN 应答']!));
-      expect(GainResult.decode(f.payload.sublist(1)),
-          const GainResult(gain: GainLevel.high, volume: 60));
+    test('5.3 应答：切到增益 H，应答里没有音量', () {
+      final f = Frame.decode(bytes(docVectors['5.3 SET_GAIN 应答']!));
+      expect(f.payload, [0x00, 0x02]);
+      expect(GainAckCodec.decode(f.payload.sublist(1)), OutputMode.high);
     });
 
-    test('6.1 上报：LO 档、音量 40、未静音', () {
+    test('6.1 上报：LO 输出、音量 10、未静音', () {
       final f = Frame.decode(bytes(docVectors['6.1 NOTIFY_STATE']!));
       expect(f.isNotify, isTrue);
       final n = DeviceNotification.decode(f.cmd, f.payload) as StateChanged;
-      expect(n.state.gain, GainLevel.lo);
-      expect(n.state.volume, 40);
-      expect(n.state.isMuted, isFalse);
+      expect(n.status,
+          const DeviceStatus(outputMode: OutputMode.lineOut, volume: 10, isMuted: false));
     });
   });
 
@@ -108,8 +108,8 @@ void main() {
   });
 
   group('FrameDecoder（DSP 端字节流切帧）', () {
-    final a = bytes(docVectors['3.2 SET_VOLUME 60 请求']!);
-    final b = bytes(docVectors['5.4 SET_GAIN H 请求']!);
+    final a = bytes(docVectors['3.2 SET_VOLUME 8 请求']!);
+    final b = bytes(docVectors['5.3 SET_GAIN H 请求']!);
 
     List<Frame> frames(List<DecodeEvent> events) =>
         [for (final e in events) if (e is DecodedFrame) e.frame];
@@ -156,33 +156,41 @@ void main() {
   });
 
   group('数据解码', () {
-    test('增益编码和文档一致：L=00 M=01 H=02 LO=03', () {
-      expect(GainLevel.values.map(GainCodec.encode), [0, 1, 2, 3]);
-      for (final g in GainLevel.values) {
-        expect(GainCodec.decode(GainCodec.encode(g)), g);
+    test('输出模式编码和文档一致：L=00 M=01 H=02 LO=03', () {
+      expect(OutputMode.values.map(OutputModeCodec.encode), [0, 1, 2, 3]);
+      for (final g in OutputMode.values) {
+        expect(OutputModeCodec.decode(OutputModeCodec.encode(g)), g);
       }
-      expect(() => GainCodec.decode(4), throwsFormatException);
+      expect(() => OutputModeCodec.decode(4), throwsFormatException);
     });
 
-    test('电量和充电 FF 表示未知', () {
-      final s = DeviceStatus.decode([0, 10, 1, 0xFF, 0xFF]);
-      expect(s.battery, isNull);
-      expect(s.isCharging, isNull);
-      expect(s.encode(), [0, 10, 1, 0xFF, 0xFF]);
+    test('音量 0–64：00 和 40（64）都合法，41（65）报错', () {
+      expect(DeviceStatus.decode([0, 0x00, 0]).volume, 0);
+      expect(DeviceStatus.decode([0, 0x40, 0]).volume, 64);
+      expect(() => DeviceStatus.decode([0, 0x41, 0]), throwsFormatException);
+      expect(VolumeCodec.decode([0x40]), 64);
+      expect(() => VolumeCodec.decode([0x41]), throwsFormatException);
     });
 
-    test('越界取值报 FormatException', () {
-      expect(() => DeviceStatus.decode([0, 101, 0, 50, 0]), throwsFormatException);
-      expect(() => DeviceStatus.decode([0, 50, 2, 50, 0]), throwsFormatException);
-      expect(() => DeviceStatus.decode([0, 50, 0, 101, 0]), throwsFormatException);
-      expect(() => DeviceStatus.decode([0, 50, 0]), throwsFormatException);
+    test('DeviceStatus 编码后再解码不变', () {
+      const s = DeviceStatus(outputMode: OutputMode.lineOut, volume: 16, isMuted: true);
+      expect(s.encode(), [0x03, 0x10, 0x01]);
+      expect(DeviceStatus.decode(s.encode()), s);
     });
 
-    test('序列号：1–12 个 ASCII 可见字符', () {
-      expect(SerialCodec.decode('BTP-2405-001'.codeUnits), 'BTP-2405-001');
-      expect(() => SerialCodec.decode(const []), throwsFormatException);
-      expect(() => SerialCodec.decode(List.filled(13, 0x41)), throwsFormatException);
-      expect(() => SerialCodec.decode([0x41, 0x00]), throwsFormatException);
+    test('越界取值和长度不对报 FormatException', () {
+      expect(() => DeviceStatus.decode([0, 8, 2]), throwsFormatException);
+      expect(() => DeviceStatus.decode([4, 8, 0]), throwsFormatException);
+      // v0.1 的 5 字节格式（带电量、充电）不再接受
+      expect(() => DeviceStatus.decode([0, 8, 0, 85, 0]), throwsFormatException);
+      expect(() => GainAckCodec.decode([0x02, 0x08]), throwsFormatException);
+      expect(() => MuteCodec.decode([0x02]), throwsFormatException);
+    });
+
+    test('v0.2 的预留指令码 02、41 当作未知：不是上报，名称按十六进制显示', () {
+      expect(Cmd.isNotify(0x41), isFalse);
+      expect(DeviceNotification.decode(0x41, [0x01]), isNull);
+      expect(Cmd.name(0x02), '0x02');
     });
 
     test('固件版本比较', () {
