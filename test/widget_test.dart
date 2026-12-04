@@ -1,4 +1,5 @@
 import 'package:bt_remote/app.dart';
+import 'package:bt_remote/services/mock_auth_service.dart';
 import 'package:bt_remote/services/mock_chat_service.dart';
 import 'package:bt_remote/services/mock_device_service.dart';
 import 'package:bt_remote/theme/app_theme.dart';
@@ -7,9 +8,14 @@ import 'package:bt_remote/widgets/radio_dial_volume.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'connect_device_guide_test.dart' show FakeSystemSettings;
+
 Widget _app() => BtRemoteApp(
       createDeviceService: MockDeviceService.new,
-      createChatService: () => MockChatService(failureRate: 0),
+      // 聊天需要登录（L-01），这里的聊天用例都从已登录开始。
+      createAuthService: () => MockAuthService(initialUser: MockAuthService.demoUser),
+      createChatService: (_) => MockChatService(failureRate: 0),
+      createSystemSettings: FakeSystemSettings.new,
     );
 
 void main() {
@@ -21,7 +27,7 @@ void main() {
     expect(find.byType(MuteSwitch), findsOneWidget);
     expect(find.text('LO'), findsOneWidget);
     expect(find.byType(RadioDialVolume), findsOneWidget);
-    expect(find.text('42'), findsOneWidget);
+    expect(find.text('50'), findsOneWidget);
   });
 
   testWidgets('静音开关以 Service 回传为准（延迟 100ms）', (tester) async {
@@ -43,14 +49,14 @@ void main() {
     await tester.pumpWidget(_app());
 
     final rect = tester.getRect(find.byType(RadioDialVolume));
-    // 正中是 42，往右偏 10 格的刻度是 52。
+    // 正中是 50，往右偏 10 格的刻度是 60。
     final dx = RadioDialVolume.dxForOffset(10, rect.width);
     await tester.tapAt(Offset(rect.left + dx, rect.center.dy));
     await tester.pump();
-    expect(find.text('42'), findsOneWidget, reason: '设备还没回传');
+    expect(find.text('50'), findsOneWidget, reason: '设备还没回传');
 
     await tester.pump(const Duration(milliseconds: 150));
-    expect(find.text('52'), findsOneWidget);
+    expect(find.text('60'), findsOneWidget);
     await tester.pump(const Duration(seconds: 1));
   });
 
@@ -61,7 +67,7 @@ void main() {
     final ppu = RadioDialVolume.pixelsPerUnit(tester.getRect(finder).width);
     await tester.drag(finder, Offset(-ppu * 20, 0));
     await tester.pump(const Duration(milliseconds: 150));
-    expect(find.text('62'), findsOneWidget);
+    expect(find.text('70'), findsOneWidget);
     await tester.pump(const Duration(seconds: 1));
   });
 
@@ -78,18 +84,18 @@ void main() {
 
     expect(pointer(), AppColors.volumeNormal);
     expect(
-      DefaultTextStyle.of(tester.element(find.text('42'))).style.color,
+      DefaultTextStyle.of(tester.element(find.text('50'))).style.color,
       AppColors.volumeNormal,
     );
 
     final ppu = RadioDialVolume.pixelsPerUnit(tester.getRect(finder).width);
-    await tester.drag(finder, Offset(-ppu * 45, 0)); // 42 → 87
+    await tester.drag(finder, Offset(-ppu * 45, 0)); // 50 → 95
     await tester.pump(const Duration(milliseconds: 150));
-    expect(find.text('87'), findsOneWidget);
+    expect(find.text('95'), findsOneWidget);
     await tester.pumpAndSettle();
     expect(pointer(), AppColors.volumeWarning);
     expect(
-      DefaultTextStyle.of(tester.element(find.text('87'))).style.color,
+      DefaultTextStyle.of(tester.element(find.text('95'))).style.color,
       AppColors.volumeWarning,
     );
     await tester.pump(const Duration(seconds: 1));

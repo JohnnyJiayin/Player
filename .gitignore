@@ -37,3 +37,11 @@ android/app/profile
 android/app/release
 *.jks
 key.properties
+
+# Server
+.env
+server/.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
