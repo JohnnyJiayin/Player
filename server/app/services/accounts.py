@@ -1,10 +1,15 @@
-"""账号：首次登录自动注册（角色 user），管理员只能用命令行创建。"""
+"""账号：首次登录自动注册（角色 user），管理员只能用命令行创建；注销账号（L-07）。"""
 
-from sqlalchemy import select
+import uuid
+from dataclasses import dataclass
+
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.errors import ApiError
 from app.models.account import ROLE_ADMIN, ROLE_USER, User
+from app.models.chat import Conversation
 
 DISPLAY_NAME_MAX = 64
 
@@ -67,3 +72,29 @@ async def create_admin(session: AsyncSession, phone: str, name: str) -> User:
         session.add(user)
     await session.commit()
     return user
+
+
+@dataclass(frozen=True)
+class DeletedAccount:
+    user_id: uuid.UUID
+    # 这个账号的会话（没聊过天的账号为 None），用来通知在线的管理员把它从列表里去掉。
+    conversation_id: uuid.UUID | None
+
+
+async def delete_account(session: AsyncSession, user: User) -> DeletedAccount:
+    """注销账号（L-07）：删除账号、会话、消息和登录凭证，不可恢复。
+
+    会话、消息、刷新令牌靠外键的 ON DELETE CASCADE 跟着账号一起删。
+    管理员账号是后台创建的，不能在 App 里注销：删掉它会连带删掉它在所有用户会话里的回复。
+
+    验证码发送记录（sms_codes）不删：它不属于账号（没注册的号码也有），是短信限流的依据。
+    删掉的话，反复“登录 → 注销”就能绕过每个号码 60 秒一次、每天 10 次的限制。
+    """
+    if user.is_admin:
+        raise ApiError(403, "admin_cannot_delete", "管理员账号不能在 App 内注销，请联系后台处理")
+    conversation_id = await session.scalar(
+        select(Conversation.id).where(Conversation.user_id == user.id)
+    )
+    await session.execute(delete(User).where(User.id == user.id))
+    await session.commit()
+    return DeletedAccount(user_id=user.id, conversation_id=conversation_id)

@@ -5,8 +5,9 @@
 - 验证码 6 位数字，5 分钟有效，最多输错 5 次
 - 同一手机号 60 秒内只能发一次，每天（北京时间自然日）最多 10 次；同一 IP 每小时最多 20 次
 
-短信服务商还没定（#3），现在只有 console 实现：验证码打到日志。
-ENV=production 时配置校验会拒绝 console。
+发送方式按 SMS_PROVIDER 选：
+- console：验证码只打到日志，开发用；ENV=production 时配置校验会拒绝
+- aliyun：阿里云短信服务（app/services/aliyun_sms.py）
 """
 
 import hashlib
@@ -17,12 +18,13 @@ import secrets
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import timedelta, timezone
+from functools import lru_cache
 from math import ceil
 
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.errors import ApiError
 from app.models.account import SmsCode
 from app.models.base import utcnow
@@ -65,15 +67,29 @@ class RecordingSmsSender(SmsSender):
         return next(c for p, c in reversed(self.sent) if p == phone)
 
 
-_console_sender = ConsoleSmsSender()
+def build_sms_sender(settings: Settings) -> SmsSender:
+    """按配置创建发送器。"""
+    if settings.sms_provider == "aliyun":
+        from app.services.aliyun_sms import AliyunSmsSender  # 避免循环导入
+
+        return AliyunSmsSender(
+            access_key_id=settings.aliyun_access_key_id,
+            access_key_secret=settings.aliyun_access_key_secret,
+            sign_name=settings.aliyun_sms_sign_name,
+            template_code=settings.aliyun_sms_template_code,
+            endpoint=settings.aliyun_sms_endpoint,
+        )
+    return ConsoleSmsSender()
+
+
+@lru_cache
+def _default_sender() -> SmsSender:
+    return build_sms_sender(get_settings())
 
 
 def get_sms_sender() -> SmsSender:
-    """FastAPI 依赖。接入真实服务商后在这里按 SMS_PROVIDER 选实现。"""
-    provider = get_settings().sms_provider
-    if provider == "console":
-        return _console_sender
-    raise ApiError(503, "sms_unavailable", "短信服务暂不可用，请稍后再试")
+    """FastAPI 依赖：按 SMS_PROVIDER 选实现。"""
+    return _default_sender()
 
 
 def invalid_phone() -> ApiError:

@@ -4,6 +4,7 @@ import 'package:bt_remote/models/device.dart';
 import 'package:bt_remote/models/device_state.dart';
 import 'package:bt_remote/models/output_mode.dart';
 import 'package:bt_remote/services/device_service.dart';
+import 'package:bt_remote/services/mock_device_service.dart';
 import 'package:bt_remote/viewmodels/device_view_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -34,6 +35,18 @@ class _RecordingDeviceService implements DeviceService {
 
   @override
   Stream<DeviceState> get stateStream => _state.stream;
+
+  @override
+  BluetoothStatus get bluetoothStatus => BluetoothStatus.ready;
+
+  @override
+  Stream<BluetoothStatus> get bluetoothStatusStream => const Stream.empty();
+
+  @override
+  Future<void> refresh() async {}
+
+  @override
+  void suspend() {}
 
   @override
   Future<void> selectDevice(String deviceId) async {}
@@ -109,6 +122,49 @@ void main() {
 
     vm.onVolumeChangeEnd(51);
     expect(service.volumeCalls, [52, 51, 51], reason: '松手总是再发一次最终值');
+    await tester.pump(const Duration(seconds: 1));
+
+    vm.dispose();
+    service.dispose();
+  });
+
+  testWidgets('C-06：音量指令失败 → 指针回到设备当前值，并发出一次失败通知', (tester) async {
+    final service = MockDeviceService();
+    final vm = DeviceViewModel(service);
+    var failures = 0;
+    vm.commandFailures.listen((_) => failures++);
+
+    // 点按刻度：只发一条指令。
+    service.failNextCommand();
+    vm.onVolumeChangeStart(50);
+    vm.onVolumeChangeEnd(80);
+    expect(vm.sliderVolume, 80, reason: '松手后指针先停在手指的位置');
+
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(failures, 1);
+    expect(vm.volume, 50);
+    expect(vm.sliderVolume, 50, reason: '失败后指针回到设备当前值，不用等 800ms');
+
+    // 拖动中途某一条失败、松手时的最终值成功：提示一次，指针留在最终值。
+    service.failNextCommand();
+    vm.onVolumeChangeStart(50);
+    vm.onVolumeChanged(70); // 这一条失败
+    vm.onVolumeChangeEnd(80); // 这一条成功
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(failures, 2);
+    expect(vm.volume, 80);
+    expect(vm.sliderVolume, 80);
+
+    // 静音指令失败不影响音量指针；下一次照常成功。
+    service.failNextCommand();
+    vm.setMuted(true);
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(failures, 3);
+    expect(vm.isMuted, isFalse);
+    vm.setMuted(true);
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(vm.isMuted, isTrue);
+    expect(failures, 3);
     await tester.pump(const Duration(seconds: 1));
 
     vm.dispose();

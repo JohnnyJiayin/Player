@@ -5,10 +5,12 @@ import '../models/device.dart';
 import '../theme/app_theme.dart';
 import '../viewmodels/device_view_model.dart';
 import '../widgets/connect_device_guide.dart';
+import '../widgets/firmware_notice.dart';
 import '../widgets/status_dot.dart';
 
-/// 从主页左上角打开的设备列表弹层。
+/// 从主页左上角打开的设备列表弹层。打开时顺便重新找一遍设备（D-01）。
 Future<void> showDeviceListSheet(BuildContext context) {
+  context.read<DeviceViewModel>().refresh();
   return showModalBottomSheet<void>(
     context: context,
     builder: (_) => const DeviceListSheet(),
@@ -85,6 +87,7 @@ class _DeviceTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final online = device.isOnline;
+    final problem = device.problem;
 
     return ListTile(
       selected: isCurrent,
@@ -105,10 +108,18 @@ class _DeviceTile extends StatelessWidget {
         padding: const EdgeInsets.only(top: 4),
         child: Row(
           children: [
-            StatusDot(isOnline: online, size: 7),
+            StatusDot(
+              isOnline: online,
+              size: 7,
+              color: problem == null ? null : AppColors.gold,
+            ),
             const SizedBox(width: 6),
             Text(
-              online ? '在线' : '离线',
+              problem != null
+                  ? DeviceProblemNotice.titleOf(problem)
+                  : online
+                      ? '在线'
+                      : '离线',
               style: textTheme.bodySmall?.copyWith(color: AppColors.textSecondary),
             ),
           ],

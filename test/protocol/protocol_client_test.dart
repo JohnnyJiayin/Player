@@ -292,6 +292,59 @@ void main() {
     });
   });
 
+  group('App 端收包：拆包和粘包（第 2 节，串口可能拆分或合并数据）', () {
+    test('一条应答被拆成两次通知：拼起来再解', () async {
+      final t = _ManualTransport();
+      final c = ProtocolClient(t, timeout: shortTimeout);
+      final pending = c.setVolume(20);
+      await Future<void>.delayed(Duration.zero);
+      final bytes = t.replyBytes(t.sent.single, [0, 20]);
+      t.pushBytes(bytes.sublist(0, 3));
+      t.pushBytes(bytes.sublist(3));
+      expect(await pending, 20);
+      await c.close();
+    });
+
+    test('两条应答和一条上报粘在一次通知里：各自分发', () async {
+      final t = _ManualTransport();
+      final c = ProtocolClient(t, timeout: shortTimeout);
+      final notified = c.notifications.first;
+      final volume = c.setVolume(20);
+      final mute = c.setMute(true);
+      await Future<void>.delayed(Duration.zero);
+      t.pushBytes([
+        ...t.replyBytes(t.sent[0], [0, 20]),
+        ...Frame(seq: Protocol.notifySeq, cmd: Cmd.notifyState, payload: [0x03, 0x0A, 0x00])
+            .encode(),
+        ...t.replyBytes(t.sent[1], [0, 1]),
+      ]);
+      expect(await volume, 20);
+      expect(await mute, isTrue);
+      expect(
+          ((await notified) as StateChanged).status,
+          const DeviceStatus(outputMode: OutputMode.lineOut, volume: 10, isMuted: false));
+      await c.close();
+    });
+
+    test('应答前面有垃圾字节：跳过后照常解出', () async {
+      final t = _ManualTransport();
+      final c = ProtocolClient(t, timeout: shortTimeout);
+      final pending = c.setMute(true);
+      await Future<void>.delayed(Duration.zero);
+      t.pushBytes([0x00, 0xA5, 0x13, ...t.replyBytes(t.sent.single, [0, 1])]);
+      expect(await pending, isTrue);
+      await c.close();
+    });
+  });
+
+  test('默认超时是 2 秒（第 7.2 节、PRD C-06）', () {
+    expect(Protocol.responseTimeout, const Duration(seconds: 2));
+    final t = _ManualTransport();
+    final c = ProtocolClient(t);
+    expect(c.timeout, const Duration(seconds: 2));
+    c.close();
+  });
+
   group('序号与连接', () {
     test('序号 01–FF 循环，跳过 00', () async {
       final t = _EchoTransport();
@@ -366,11 +419,18 @@ class _ManualTransport implements ProtocolTransport {
   @override
   Future<void> write(Uint8List bytes) async => sent.add(Frame.decode(bytes));
 
-  void reply(Frame request, List<int> payload) => _controller.add(Frame(
+  void reply(Frame request, List<int> payload) =>
+      _controller.add(replyBytes(request, payload));
+
+  /// [request] 的应答帧的字节，不发出去（给拆包、粘包用例自己切）。
+  Uint8List replyBytes(Frame request, List<int> payload) => Frame(
         seq: request.seq,
         cmd: Cmd.responseOf(request.cmd),
         payload: payload,
-      ).encode());
+      ).encode();
+
+  /// 按原样发一段字节，不保证是完整的一帧。
+  void pushBytes(List<int> bytes) => _controller.add(Uint8List.fromList(bytes));
 
   /// 设备主动发一帧（上报）。
   void push(Frame frame) => _controller.add(frame.encode());

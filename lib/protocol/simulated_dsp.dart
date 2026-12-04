@@ -29,17 +29,23 @@ class SimulatedDsp implements ProtocolTransport {
     this.modelCode = 0x01,
     this.firmware = const FirmwareVersion(1, 0, 0),
     this.protocolVersion = Protocol.version,
+    int? reportedProtocolVersion,
     this.legacyFirmware = false,
     Set<int> unsupportedCommands = const {},
     this.responseDelay = const Duration(milliseconds: 10),
   })  : _status = initial,
+        reportedProtocolVersion = reportedProtocolVersion ?? protocolVersion,
         _unsupported = {...unsupportedCommands};
 
   final int modelCode;
   final FirmwareVersion firmware;
 
-  /// 设备支持的协议版本，GET_DEVICE_INFO 里返回；收到其他版本的帧时回状态码 05。
+  /// 设备接受的帧版本；收到其他版本的帧时回状态码 05。
   final int protocolVersion;
+
+  /// GET_DEVICE_INFO 里报告的协议版本，默认和 [protocolVersion] 相同。
+  /// 设成更大的值可以模拟“固件比 App 新，但仍兼容旧版本的帧”（第 8 节：提示更新 App）。
+  final int reportedProtocolVersion;
 
   /// 旧固件：不认识协议，什么都不回（第 8 节：GET_DEVICE_INFO 超时 → 需要升级固件）。
   final bool legacyFirmware;
@@ -220,7 +226,7 @@ class SimulatedDsp implements ProtocolTransport {
   /// 应答里状态码后面的字段（第 5 节）。
   List<int> _currentValues(int cmd) => switch (cmd) {
         Cmd.getDeviceInfo => [
-            protocolVersion,
+            reportedProtocolVersion,
             modelCode,
             firmware.major,
             firmware.minor,

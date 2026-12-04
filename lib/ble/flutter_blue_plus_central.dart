@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
 import 'ble_central.dart';
@@ -8,7 +9,7 @@ import 'ble_central.dart';
 /// [BleCentral] 的真实实现。整个 App 只有这个文件 import flutter_blue_plus。
 ///
 /// 权限：Android 12+ 的 BLUETOOTH_CONNECT / BLUETOOTH_SCAN 由 flutter_blue_plus 在第一次
-/// 连接时自动申请；iOS 第一次用蓝牙时系统弹窗（文案见 Info.plist 的
+/// 连接、扫描时自动申请，被拒绝时这里抛 [BlePermissionException]；iOS 第一次用蓝牙时系统弹窗（文案见 Info.plist 的
 /// NSBluetoothAlwaysUsageDescription）。用户拒绝后 [adapterState] 是 unauthorized。
 class FlutterBluePlusCentral implements BleCentral {
   /// 已发现的服务，按设备 id 存。
@@ -36,6 +37,67 @@ class FlutterBluePlusCentral implements BleCentral {
       for (final d in devices)
         BleDevice(id: d.remoteId.str, name: d.platformName.isEmpty ? '未知设备' : d.platformName),
     ];
+  }
+
+  @override
+  Stream<BleDevice> scan({required String name, required Duration timeout}) {
+    late final StreamController<BleDevice> controller;
+    StreamSubscription<List<ScanResult>>? results;
+    StreamSubscription<bool>? scanning;
+    final seen = <String>{};
+    var stopped = false;
+
+    Future<void> stop() async {
+      if (stopped) return;
+      stopped = true;
+      await results?.cancel();
+      await scanning?.cancel();
+      try {
+        if (FlutterBluePlus.isScanningNow) await FlutterBluePlus.stopScan();
+      } catch (_) {
+        // 蓝牙已经关了等：扫描本来就停了。
+      }
+    }
+
+    controller = StreamController<BleDevice>(
+      onListen: () async {
+        try {
+          // 先订阅结果再开始扫描，第一批结果也不会漏。
+          results = FlutterBluePlus.onScanResults.listen((list) {
+            for (final r in list) {
+              final advName = r.advertisementData.advName;
+              final found = advName.isNotEmpty ? advName : r.device.platformName;
+              if (found != name) continue;
+              final id = r.device.remoteId.str;
+              if (seen.add(id) && !controller.isClosed) {
+                controller.add(BleDevice(id: id, name: found));
+              }
+            }
+          });
+          await _guard(() => FlutterBluePlus.startScan(
+                withNames: [name],
+                timeout: timeout,
+                // Android 12+ 声明了 neverForLocation，扫描不需要打开定位；
+                // Android 11 及以下定位没开时扫不到设备，App 照常显示未连接引导。
+                androidCheckLocationServices: false,
+              ));
+          if (stopped) return;
+          // 到时间（或蓝牙被关掉）扫描停止时，结束这条流。
+          scanning = FlutterBluePlus.isScanning.where((on) => !on).listen((_) async {
+            await stop();
+            if (!controller.isClosed) await controller.close();
+          });
+        } on BleException catch (e) {
+          await stop();
+          if (!controller.isClosed) {
+            controller.addError(e);
+            await controller.close();
+          }
+        }
+      },
+      onCancel: stop,
+    );
+    return controller.stream;
   }
 
   @override
@@ -100,14 +162,23 @@ class FlutterBluePlusCentral implements BleCentral {
         if (ch.uuid == c) return ch;
       }
     }
-    throw const BleException('不是我们的播放器（缺少透传服务）');
+    throw const BleServiceNotFoundException();
   }
+
+  static bool _isPermissionError(String? message) =>
+      message != null && message.toLowerCase().contains('permission');
 
   static Future<T> _guard<T>(Future<T> Function() action) async {
     try {
       return await action();
     } on FlutterBluePlusException catch (e) {
+      if (_isPermissionError(e.description)) throw const BlePermissionException();
       throw BleException('蓝牙操作失败：${e.description ?? e.code}');
+    } on PlatformException catch (e) {
+      // Android 上权限被拒绝时，插件直接报 PlatformException：
+      // “Permission android.permission.BLUETOOTH_SCAN required ...”。
+      if (_isPermissionError(e.message)) throw const BlePermissionException();
+      throw BleException('蓝牙操作失败：${e.message ?? e.code}');
     } on TimeoutException {
       throw const BleException('连接超时');
     }

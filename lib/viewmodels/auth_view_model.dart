@@ -43,6 +43,7 @@ class AuthViewModel extends ChangeNotifier {
   bool _agreed = false;
   bool _isSending = false;
   bool _isLoggingIn = false;
+  bool _isDeleting = false;
   int _secondsLeft = 0;
   Timer? _countdown;
 
@@ -54,6 +55,9 @@ class AuthViewModel extends ChangeNotifier {
   bool get agreed => _agreed;
   bool get isSending => _isSending;
   bool get isLoggingIn => _isLoggingIn;
+
+  /// 正在注销账号。
+  bool get isDeleting => _isDeleting;
 
   /// 验证码倒计时剩余秒数；0 表示可以获取。
   int get secondsLeft => _secondsLeft;
@@ -115,6 +119,20 @@ class AuthViewModel extends ChangeNotifier {
   }
 
   Future<void> logout() => _auth.logout();
+
+  /// 注销账号（L-07）。成功后变成未登录；失败时返回提示，登录状态不变。
+  Future<ActionResult> deleteAccount() async {
+    if (_isDeleting) return const ActionResult.cancelled();
+    _update(() => _isDeleting = true);
+    try {
+      await _auth.deleteAccount();
+      return const ActionResult.ok();
+    } on AuthException catch (e) {
+      return ActionResult.failed(e.message);
+    } finally {
+      _update(() => _isDeleting = false);
+    }
+  }
 
   void _startCountdown(Duration duration) {
     _countdown?.cancel();

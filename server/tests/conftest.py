@@ -12,6 +12,7 @@ from pathlib import Path
 
 import asyncpg
 import pytest
+import uvicorn
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
@@ -102,6 +103,22 @@ async def client(app) -> AsyncIterator[AsyncClient]:
     transport = ASGITransport(app=app, client=("203.0.113.10", 50000))
     async with AsyncClient(transport=transport, base_url="http://test") as c:
         yield c
+
+
+@pytest.fixture
+async def live(app) -> AsyncIterator[tuple[str, AsyncClient]]:
+    """跑一个真实的 uvicorn 服务，返回 (WebSocket 地址, 连到它的 HTTP 客户端)。"""
+    server = uvicorn.Server(
+        uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning", lifespan="off")
+    )
+    task = asyncio.create_task(server.serve())
+    while not server.started:  # noqa: ASYNC110 uvicorn 没有“已启动”事件可等
+        await asyncio.sleep(0.01)
+    port = server.servers[0].sockets[0].getsockname()[1]
+    async with AsyncClient(base_url=f"http://127.0.0.1:{port}") as http:
+        yield f"ws://127.0.0.1:{port}/api/v1/ws", http
+    server.should_exit = True
+    await task
 
 
 @pytest.fixture

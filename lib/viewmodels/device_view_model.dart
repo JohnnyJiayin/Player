@@ -17,13 +17,18 @@ class DeviceViewModel extends ChangeNotifier {
   DeviceViewModel(this._service)
       : _devices = _service.devices,
         _current = _service.currentDevice,
-        _state = _service.state {
+        _state = _service.state,
+        _bluetooth = _service.bluetoothStatus {
     _subscriptions.addAll([
       _service.devicesStream.listen(_onDevices),
       _service.currentDeviceStream.listen(_onCurrentDevice),
       _service.stateStream.listen(_onState),
+      _service.bluetoothStatusStream.listen(_onBluetooth),
     ]);
   }
+
+  /// C-06 的提示文字。
+  static const commandFailedMessage = '设置失败，请重试';
 
   /// 拖动时 setVolume 的最小调用间隔。
   static const volumeThrottle = Duration(milliseconds: 100);
@@ -37,6 +42,8 @@ class DeviceViewModel extends ChangeNotifier {
   List<Device> _devices;
   Device? _current;
   DeviceState _state;
+  BluetoothStatus _bluetooth;
+  final _commandFailures = StreamController<void>.broadcast();
 
   bool _isDraggingVolume = false;
   int? _pendingVolume;
@@ -58,6 +65,19 @@ class DeviceViewModel extends ChangeNotifier {
 
   bool get isOnline => _current?.isOnline ?? false;
 
+  /// 当前设备在线并且能控制（不是“需要升级固件”）。控制项是否可用看这个。
+  bool get canControl => _current?.canControl ?? false;
+
+  /// 当前设备在线但不能控制的原因（D-08）；没有问题时为 null。
+  DeviceProblem? get problem => _current?.problem;
+
+  /// 手机蓝牙的状态：关着或没权限时，界面上的提示文字不一样。
+  BluetoothStatus get bluetoothStatus => _bluetooth;
+
+  /// 指令失败（C-06）：每失败一次发一个事件，界面提示 [commandFailedMessage]。
+  /// 这时界面上的值已经恢复成设备当前的值。
+  Stream<void> get commandFailures => _commandFailures.stream;
+
   /// 一台设备都没有（没有在线设备，也没有历史设备）。
   bool get hasNoDevice => _devices.isEmpty && _current == null;
 
@@ -74,8 +94,8 @@ class DeviceViewModel extends ChangeNotifier {
   /// 音量指针（滑块圆点 / 刻度窗指针）的位置。
   int get sliderVolume => _pendingVolume ?? _state.volume;
 
-  /// 在线且未静音时才能调音量。
-  bool get canAdjustVolume => isOnline && !isMuted;
+  /// 能控制且未静音时才能调音量。
+  bool get canAdjustVolume => canControl && !isMuted;
 
   // ---------------------------------------------------------------- 设备
 
@@ -84,16 +104,22 @@ class DeviceViewModel extends ChangeNotifier {
     await _guard(_service.selectDevice(deviceId));
   }
 
+  /// 重新找一遍设备：回到前台、打开设备列表时调用（D-01）。
+  Future<void> refresh() => _guard(_service.refresh());
+
+  /// App 退到后台：停止查找设备。
+  void suspend() => _service.suspend();
+
   // ---------------------------------------------------------------- 增益 / 静音
 
   /// 旋钮四档 L / M / H / LO。
   void setOutputMode(OutputMode mode) {
-    if (!isOnline) return;
+    if (!canControl) return;
     _guard(_service.setOutputMode(mode));
   }
 
   void setMuted(bool muted) {
-    if (!isOnline) return;
+    if (!canControl) return;
     _guard(_service.setMuted(muted));
   }
 
@@ -121,7 +147,7 @@ class DeviceViewModel extends ChangeNotifier {
 
   /// 松手：取消节流中排队的值，再把最终值发一次。
   void onVolumeChangeEnd(double value) {
-    if (!isOnline || !_isDraggingVolume) return;
+    if (!canControl || !_isDraggingVolume) return;
     _isDraggingVolume = false;
     _cancelThrottle();
     final v = _toVolume(value);
@@ -173,8 +199,19 @@ class DeviceViewModel extends ChangeNotifier {
 
   void _sendVolume(int v) {
     _lastSentDeviceVolume = uiToDevice(v);
-    _guard(_service.setVolume(v));
+    final seq = ++_volumeSeq;
+    // 只有最后发出的那条音量指令失败，才把指针拉回设备当前值；
+    // 拖动中途某一条失败、后面的成功时，指针不动。
+    _guard(_service.setVolume(v), onFailed: () {
+      if (seq != _volumeSeq || _isDraggingVolume) return;
+      _pendingVolumeTimer?.cancel();
+      _pendingVolumeTimer = null;
+      _pendingVolume = null;
+    });
   }
+
+  /// 发出过的音量指令的编号，用来认出“最后一条”。
+  int _volumeSeq = 0;
 
   int _toVolume(double value) => value.round().clamp(0, 100);
 
@@ -197,7 +234,12 @@ class DeviceViewModel extends ChangeNotifier {
   void _onCurrentDevice(Device? device) {
     if (device?.id != _current?.id) _resetVolumeInteraction();
     _current = device;
-    if (!isOnline) _resetVolumeInteraction();
+    if (!canControl) _resetVolumeInteraction();
+    notifyListeners();
+  }
+
+  void _onBluetooth(BluetoothStatus status) {
+    _bluetooth = status;
     notifyListeners();
   }
 
@@ -211,23 +253,34 @@ class DeviceViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _guard(Future<void> call) async {
+  Future<void> _guard(Future<void> call, {VoidCallback? onFailed}) async {
     try {
       await call;
     } on DeviceOfflineException catch (e) {
       debugPrint('Device offline: $e');
+    } on DeviceCommandException catch (e) {
+      // C-06：Service 已经把设备当前的值重新推过来了，这里只通知界面提示。
+      debugPrint('Device command failed: $e');
+      if (_disposed) return;
+      onFailed?.call();
+      _commandFailures.add(null);
+      notifyListeners();
     } catch (e, st) {
       debugPrint('DeviceService call failed: $e\n$st');
     }
   }
 
+  bool _disposed = false;
+
   @override
   void dispose() {
+    _disposed = true;
     for (final s in _subscriptions) {
       s.cancel();
     }
     _cancelThrottle();
     _pendingVolumeTimer?.cancel();
+    _commandFailures.close();
     super.dispose();
   }
 }
