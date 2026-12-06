@@ -11,6 +11,13 @@ void main() {
     );
   });
 
+  test('3 个档位（L / M / H）：L 在最左 -105°，M 在正中 0°，H 在最右 105°', () {
+    expect(
+      [for (var i = 0; i < 3; i++) GainKnob.angleForIndex(i, 3)],
+      [-105, 0, 105],
+    );
+  });
+
   test('吸附到最近的档位', () {
     expect(GainKnob.nearestIndex(-170, 4), 0);
     expect(GainKnob.nearestIndex(-71, 4), 0);

@@ -3,7 +3,6 @@ import 'dart:async';
 import '../models/device.dart';
 import '../models/device_state.dart';
 import '../models/gain.dart';
-import '../models/output_mode.dart';
 import '../models/work_mode.dart';
 import '../protocol/protocol_constants.dart';
 import '../protocol/volume_scale.dart';
@@ -14,7 +13,7 @@ import 'device_service.dart';
 /// 默认内置 2 台在线设备、1 台离线设备；[devices] 可以指定设备列表（例如空列表，演示“没有设备”）。
 /// 每次 set 调用延迟 [responseDelay]（默认 100ms）后通过 Stream 推送新状态，模拟设备回传。
 ///
-/// 和协议 v0.4 一致：增益 L / M / H 和 LO 模式是两个字段，旋钮四档按 C-02 的规则切换；
+/// 和协议 v0.4 一致：增益 L / M / H（旋钮）和 LO 模式（G | LO 开关）是两个字段，各改各的；
 /// 增益和音量互相独立，切换不改变音量；工作模式 USB / 蓝牙；设备只报是否低电量；
 /// 设备没有序列号，用系统设备标识区分。
 ///
@@ -141,16 +140,11 @@ class MockDeviceService implements DeviceService {
     });
   }
 
-  /// 旋钮转到 [mode]：LO 档只切到 LO 模式（增益档位保留）；L/M/H 退出 LO 模式并设增益。
-  /// 增益和音量互相独立，不改音量。
+  /// 增益和音量、LO 模式互相独立：只改增益。
   @override
-  Future<void> setOutputMode(OutputMode mode) => _updateState((s) {
-        final gain = mode.gain;
-        return gain == null
-            ? s.copyWith(isLineOut: true)
-            : s.copyWith(isLineOut: false, gain: gain);
-      });
+  Future<void> setGain(Gain gain) => _updateState((s) => s.copyWith(gain: gain));
 
+  /// LO 模式下增益档位保留，切回 G 时旋钮回到原来的档位。
   @override
   Future<void> setLoMode(bool lineOut) =>
       _updateState((s) => s.copyWith(isLineOut: lineOut));

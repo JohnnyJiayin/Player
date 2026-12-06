@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../ble/simulated_ble_central.dart';
-import '../models/output_mode.dart';
 import '../models/work_mode.dart';
 import '../theme/app_theme.dart';
 
@@ -81,8 +80,8 @@ class _SimulatorPanelState extends State<_SimulatorPanel> {
           const SizedBox(height: 2),
           Text(
             '$kind · $where · ${status.workMode.label} · '
-            '${OutputMode.of(status.gain, isLineOut: status.isLineOut).label}'
-            '${status.isLineOut ? '（gain ${status.gain.label}）' : ''} / 硬件音量 ${status.volume}'
+            '${status.isLineOut ? 'LO（增益 ${status.gain.label}）' : '增益 ${status.gain.label}'}'
+            ' / 硬件音量 ${status.volume}'
             '${status.isMuted ? ' / 静音' : ''}${status.isLowBattery ? ' / 低电量' : ''}',
             style: textTheme.bodySmall?.copyWith(color: AppColors.textSecondary),
           ),
@@ -101,7 +100,8 @@ class _SimulatorPanelState extends State<_SimulatorPanel> {
                 _action('音量键 +', () => dsp.pressVolumeKey(up: true)),
                 _action('音量键 −', () => dsp.pressVolumeKey(up: false)),
                 _action('静音键', () => dsp.pressButtons(muted: !status.isMuted)),
-                _action('切换输出模式', dsp.pressModeKey),
+                _action('切换增益', dsp.pressGainKey),
+                _action('切换 G / LO', dsp.pressLoKey),
                 _action(
                   '切换工作模式',
                   () => dsp.switchWorkMode(

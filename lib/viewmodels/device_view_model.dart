@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../models/device.dart';
 import '../models/device_state.dart';
-import '../models/output_mode.dart';
+import '../models/gain.dart';
 import '../models/work_mode.dart';
 import '../protocol/volume_scale.dart';
 import '../services/device_service.dart';
@@ -90,7 +90,14 @@ class DeviceViewModel extends ChangeNotifier {
   bool get hasNoOnlineDevice => !_devices.any((d) => d.isOnline);
 
   DeviceState get state => _state;
-  OutputMode get outputMode => _state.outputMode;
+  /// 旋钮的档位 L / M / H。
+  Gain get gain => _state.gain;
+
+  /// 旋钮下方 G | LO 开关在 LO 一侧。
+  bool get isLineOut => _state.isLineOut;
+
+  /// 旋钮能不能转：设备能控制，并且在增益模式 G。LO 模式下旋钮置灰，和离线时一样（C-02）。
+  bool get canAdjustGain => canControl && !isLineOut;
   bool get isMuted => _state.isMuted;
 
   /// 工作模式（USB / 蓝牙），以设备回传为准（C-08）。
@@ -140,10 +147,16 @@ class DeviceViewModel extends ChangeNotifier {
 
   // ---------------------------------------------------------------- 增益 / 静音 / 工作模式
 
-  /// 旋钮四档 L / M / H / LO。Service 按 C-02 的规则发 SET_LO_MODE / SET_GAIN。
-  void setOutputMode(OutputMode mode) {
-    if (!canControl) return;
-    _guard(_service.setOutputMode(mode));
+  /// 旋钮三档 L / M / H，只在增益模式 G 下能转（C-02）。
+  void setGain(Gain gain) {
+    if (!canAdjustGain) return;
+    _guard(_service.setGain(gain));
+  }
+
+  /// 旋钮下方的 G | LO 开关：下发 SET_LO_MODE，界面等设备回传后再变（C-02）。
+  void setLoMode(bool lineOut) {
+    if (!canControl || lineOut == isLineOut) return;
+    _guard(_service.setLoMode(lineOut));
   }
 
   /// 切换工作模式 USB / 蓝牙：下发 SET_WORK_MODE，界面等设备回传后再变（C-08）。
