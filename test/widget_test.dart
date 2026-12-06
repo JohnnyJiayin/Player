@@ -5,6 +5,7 @@ import 'package:bt_remote/services/mock_chat_service.dart';
 import 'package:bt_remote/services/mock_device_service.dart';
 import 'package:bt_remote/theme/app_theme.dart';
 import 'package:bt_remote/widgets/gain_knob.dart';
+import 'package:bt_remote/widgets/lo_mode_switch.dart';
 import 'package:bt_remote/widgets/mute_switch.dart';
 import 'package:bt_remote/widgets/low_battery.dart';
 import 'package:bt_remote/widgets/radio_dial_volume.dart';
@@ -13,6 +14,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'connect_device_guide_test.dart' show FakeSystemSettings;
+
+/// 旋钮下方 LO 开关的两段：LO、带斜杠的 LO。
+final loOn = find.descendant(of: find.byType(LoModeSwitch), matching: find.byKey(const ValueKey<Object?>(true)));
+final loOff = find.descendant(of: find.byType(LoModeSwitch), matching: find.byKey(const ValueKey<Object?>(false)));
 
 Widget _app({MockDeviceService Function()? device}) => BtRemoteApp(
       createDeviceService: device ?? MockDeviceService.new,
@@ -29,7 +34,7 @@ void main() {
     expect(find.text('FORMS'), findsOneWidget);
     expect(find.text('已连接'), findsOneWidget);
     expect(find.byType(MuteSwitch), findsOneWidget);
-    expect(find.text('LO'), findsOneWidget);
+    expect(find.text('LO'), findsNWidgets(2), reason: '旋钮下方开关的两段：LO、带斜杠的 LO');
     expect(find.byType(RadioDialVolume), findsOneWidget);
     expect(find.text('50'), findsOneWidget);
     expect(find.text('增益'), findsNothing);
@@ -169,7 +174,66 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('旋钮指示灯和指示线按档位分色：L 绿、M 黄、H 红、LO 白', (tester) async {
+  testWidgets('C-02 旋钮三档：L 在最左、M 在正中、H 在最右；LO 开关在旋钮下方', (tester) async {
+    await tester.pumpWidget(_app());
+    final knob = find.byType(GainKnob);
+    Offset at(String label) =>
+        tester.getCenter(find.descendant(of: knob, matching: find.text(label)));
+    expect(tester.widget<GainKnob>(knob).labels, ['L', 'M', 'H']);
+    final l = at('L'), m = at('M'), h = at('H');
+    final c = tester.getCenter(knob);
+    expect(l.dx, lessThan(c.dx));
+    expect(h.dx, greaterThan(c.dx));
+    expect((m.dx - c.dx).abs(), lessThan(1), reason: 'M 在正中');
+    expect(m.dy, lessThan(l.dy));
+    expect((l.dy - h.dy).abs(), lessThan(1), reason: 'L、H 左右对称');
+    expect(find.descendant(of: knob, matching: find.text('LO')), findsNothing);
+
+    final lo = find.byType(LoModeSwitch);
+    expect(tester.getTopLeft(lo).dy, greaterThan(tester.getBottomLeft(knob).dy - 1));
+    expect(tester.getTopLeft(lo).dy, lessThan(tester.getTopLeft(find.byType(MuteSwitch)).dy));
+    // 两段都写着 LO：左边是 LO，右边是带斜杠的 LO（不是 LO 模式时选中）。
+    expect(tester.getCenter(loOn).dx, lessThan(tester.getCenter(loOff).dx));
+    expect(tester.widget<LoModeSwitch>(lo).value, isFalse);
+    // 包着文字 LO 的那个 CustomPaint 有没有画斜杠。
+    bool slashed(Finder seg) => tester
+            .widget<CustomPaint>(find
+                .ancestor(
+                    of: find.descendant(of: seg, matching: find.text('LO')),
+                    matching: find.byType(CustomPaint))
+                .first)
+            .foregroundPainter !=
+        null;
+    expect(slashed(loOff), isTrue, reason: '右边那段的 LO 上有斜杠');
+    expect(slashed(loOn), isFalse);
+  });
+
+  testWidgets('C-02 切到 LO：旋钮置灰转不动（和离线时一样）；关掉 LO 恢复', (tester) async {
+    await tester.pumpWidget(_app());
+    GainKnob knob() => tester.widget<GainKnob>(find.byType(GainKnob));
+    expect(knob().enabled, isTrue);
+
+    await tester.tap(loOn);
+    await tester.pump();
+    expect(knob().enabled, isTrue, reason: '设备还没回传');
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(knob().enabled, isFalse);
+    expect(tester.widget<LoModeSwitch>(find.byType(LoModeSwitch)).value, isTrue);
+
+    await tester.tap(find.text('H'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(knob().selectedIndex, 1, reason: 'LO 时点旋钮没反应，还停在 M');
+    expect(find.text('设备已离线'), findsNothing, reason: '不是离线，不提示离线');
+
+    await tester.tap(loOff);
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(knob().enabled, isTrue);
+    await tester.tap(find.text('H'));
+    await tester.pumpAndSettle();
+    expect(knob().selectedIndex, 2);
+  });
+
+  testWidgets('旋钮指示灯和指示线按档位分色：L 绿、M 黄、H 红', (tester) async {
     await tester.pumpWidget(_app());
 
     dynamic knob() => tester
@@ -182,11 +246,9 @@ void main() {
       'L': AppColors.modeLow,
       'M': AppColors.modeMid,
       'H': AppColors.modeHigh,
-      'LO': AppColors.modeLineOut,
     };
     expect(AppColors.modeLow, const Color(0xFF4CAF50));
     expect(AppColors.modeHigh, const Color(0xFFE53935));
-    expect(AppColors.modeLineOut, const Color(0xFFFFFFFF));
 
     for (final MapEntry(key: label, value: color) in expected.entries) {
       await tester.tap(find.text(label));
@@ -196,11 +258,11 @@ void main() {
     }
   });
 
-  testWidgets('LO 输出：音量固定 100，刻度窗不能拖；切回增益档恢复原来的音量', (tester) async {
+  testWidgets('LO 模式：音量固定 100，刻度窗不能拖；关掉 LO 恢复原来的音量', (tester) async {
     await tester.pumpWidget(_app());
     expect(find.text('50'), findsOneWidget);
 
-    await tester.tap(find.text('LO'));
+    await tester.tap(loOn);
     await tester.pumpAndSettle();
     expect(find.text('100'), findsNWidgets(1));
     final dial = find.byType(RadioDialVolume);
@@ -214,7 +276,7 @@ void main() {
     await tester.pumpAndSettle(const Duration(seconds: 1));
     expect(tester.widget<RadioDialVolume>(dial).value, 100);
 
-    await tester.tap(find.text('H'));
+    await tester.tap(loOff);
     await tester.pumpAndSettle();
     expect(find.text('50'), findsOneWidget);
     expect(tester.widget<RadioDialVolume>(dial).enabled, isTrue);

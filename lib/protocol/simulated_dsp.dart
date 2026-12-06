@@ -128,17 +128,12 @@ class SimulatedDsp implements ProtocolTransport {
       cmd: Cmd.notifyState,
       payload: _status.encode()));
 
-  /// 模拟设备上的模式键：按 L → M → H → LO → L 的顺序切换，并上报 NOTIFY_STATE。
-  /// 切到 LO 时 gain 保留原来的档位；从 LO 出来回到 L。
-  void pressModeKey() {
-    if (_status.isLineOut) {
-      pressButtons(lineOut: false, gain: Gain.low);
-    } else if (_status.gain == Gain.high) {
-      pressButtons(lineOut: true);
-    } else {
-      pressButtons(gain: Gain.values[_status.gain.index + 1]);
-    }
-  }
+  /// 模拟设备上的增益键：L → M → H → L 循环，不改 LO 模式，并上报 NOTIFY_STATE。
+  void pressGainKey() =>
+      pressButtons(gain: Gain.values[(_status.gain.index + 1) % Gain.values.length]);
+
+  /// 模拟设备上开关 LO：gain 保留原来的档位，并上报 NOTIFY_STATE。
+  void pressLoKey() => pressButtons(lineOut: !_status.isLineOut);
 
   /// 模拟电量变化：低电量状态变了才上报 NOTIFY_STATE，同一状态不重复上报（6.1）。
   void setLowBattery(bool low) {

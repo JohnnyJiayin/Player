@@ -1,4 +1,4 @@
-import 'package:bt_remote/models/output_mode.dart';
+import 'package:bt_remote/models/gain.dart';
 import 'package:bt_remote/services/device_name_store.dart';
 import 'package:bt_remote/services/mock_device_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -63,19 +63,24 @@ void main() {
       expect(service.state.volume, 0);
     });
 
-    test('切换输出模式不改变音量', () async {
+    test('切换增益和 LO 不改变音量；LO 模式下增益档位保留', () async {
       await service.setVolume(70);
-      await service.setOutputMode(OutputMode.high);
-      expect(service.state.outputMode, OutputMode.high);
+      await service.setGain(Gain.high);
+      expect(service.state.gain, Gain.high);
       expect(service.state.volume, 70);
-      await service.setOutputMode(OutputMode.lineOut);
+      await service.setLoMode(true);
+      expect(service.state.isLineOut, isTrue);
+      expect(service.state.gain, Gain.high);
       expect(service.state.volume, 70);
+      await service.setLoMode(false);
+      expect(service.state.isLineOut, isFalse);
     });
 
     test('各设备的状态互不影响', () async {
-      await service.setOutputMode(OutputMode.lineOut);
+      await service.setLoMode(true);
       await service.selectDevice(dev2); // H、音量 65
-      expect(service.state.outputMode, OutputMode.high);
+      expect(service.state.gain, Gain.high);
+      expect(service.state.isLineOut, isFalse);
       expect(service.state.volume, 65);
     });
 
