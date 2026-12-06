@@ -17,7 +17,7 @@ const docVectors = <String, String>{
   '3.2 SET_VOLUME 8 请求': 'A5 5A 01 05 11 01 08 C8',
   '3.2 SET_VOLUME 应答': 'A5 5A 01 05 91 02 00 08 6A',
   '5.1 GET_DEVICE_INFO 请求': 'A5 5A 01 01 01 00 68',
-  '5.1 GET_DEVICE_INFO 应答': 'A5 5A 01 01 81 03 00 01 01 2B',
+  '5.1 GET_DEVICE_INFO 应答': 'A5 5A 01 01 81 04 00 01 01 00 F8',
   '5.2 GET_STATE 请求': 'A5 5A 01 02 03 00 FF',
   '5.2 GET_STATE 应答': 'A5 5A 01 02 83 07 00 01 32 00 00 00 00 B2',
   '5.3 SET_GAIN H 请求': 'A5 5A 01 06 10 01 02 AF',
@@ -57,17 +57,40 @@ void main() {
       expect(VolumeCodec.decode(ack.payload.sublist(1)), 8);
     });
 
-    test('5.1 应答 3 字节：协议 1，Forms；没有固件版本号', () {
+    test('5.1 应答 4 字节：协议 1，Forms，USB 模式；没有固件版本号', () {
       final f = Frame.decode(bytes(docVectors['5.1 GET_DEVICE_INFO 应答']!));
-      expect(f.payload, hasLength(3));
+      expect(f.cmd, Cmd.responseOf(Cmd.getDeviceInfo));
+      expect(f.payload, hasLength(4));
       expect(f.payload.first, 0x00);
       final info = DeviceInfo.decode(f.payload.sublist(1));
-      expect(info, const DeviceInfo(protocolVersion: 1, modelCode: 0x01));
+      expect(
+        info,
+        const DeviceInfo(protocolVersion: 1, modelCode: 0x01, workMode: WorkMode.usb),
+      );
       expect(info.model, DeviceModel.forms);
     });
 
-    test('5.1：带固件版本的旧格式（status 后 5 字节）不再接受', () {
+    test('5.1：编出来就是文档里的应答字节', () {
+      const info = DeviceInfo(protocolVersion: 1, modelCode: 0x01, workMode: WorkMode.usb);
+      final f = Frame(
+        seq: 0x01,
+        cmd: Cmd.responseOf(Cmd.getDeviceInfo),
+        payload: [0x00, ...info.encode()],
+      );
+      expect(hex(f.encode()), docVectors['5.1 GET_DEVICE_INFO 应答']);
+    });
+
+    test('5.1：work_mode 01 = 蓝牙', () {
+      expect(DeviceInfo.decode([0x01, 0x01, 0x01]).workMode, WorkMode.bluetooth);
+    });
+
+    test('5.1：旧的 3 字节格式（不带 work_mode）、带固件版本的旧格式都不接受', () {
+      expect(() => DeviceInfo.decode([0x01, 0x01]), throwsFormatException);
       expect(() => DeviceInfo.decode([0x01, 0x01, 0x01, 0x00, 0x00]), throwsFormatException);
+    });
+
+    test('5.1：work_mode 不在定义里（02）→ FormatException', () {
+      expect(() => DeviceInfo.decode([0x01, 0x01, 0x02]), throwsFormatException);
     });
 
     test('5.2 应答 7 字节：M 档、音量 50、未静音、USB、增益模式、电量正常', () {

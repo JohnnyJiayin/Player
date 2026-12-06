@@ -44,6 +44,24 @@ void main() {
       expect(dsp.received.map((f) => f.cmd), [Cmd.getDeviceInfo, Cmd.getState]);
     });
 
+    test('GET_DEVICE_INFO 带回设备当前的工作模式（5.1）', () async {
+      final bt = SimulatedDsp(
+        initial: const DeviceStatus(
+          gain: Gain.mid,
+          volume: 32,
+          isMuted: false,
+          workMode: WorkMode.bluetooth,
+        ),
+      );
+      final c = connect(bt);
+      final info = await c.getDeviceInfo();
+      expect(info.workMode, WorkMode.bluetooth);
+      expect(info.protocolVersion, Protocol.version);
+      expect(info.model, DeviceModel.forms);
+      await c.close();
+      bt.dispose();
+    });
+
     test('旧固件（不回应答）→ 需要升级固件', () async {
       final legacy = SimulatedDsp(legacyFirmware: true);
       final c = connect(legacy);
