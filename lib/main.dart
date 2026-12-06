@@ -28,6 +28,11 @@ const apiBaseUrl = String.fromEnvironment('API_BASE_URL');
 ///   `flutter run --dart-define=DEVICE=sim`，长按主页标题打开模拟器面板
 const deviceSource = String.fromEnvironment('DEVICE', defaultValue: 'ble');
 
+/// 免应答模式（临时）：现在的样机固件收到指令不回应答，联调时打开，
+/// `flutter run --dart-define=NO_ACK=true`。打开后不握手、设置指令只发不等应答
+///（见 `BleDeviceService.noAck`）。固件加上应答后不再需要；不传就是正常的应答流程。
+const noAck = bool.fromEnvironment('NO_ACK');
+
 /// 组合根：唯一知道具体实现的地方。
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -39,6 +44,8 @@ void main() {
       : ApiClient(baseUrl: Uri.parse(apiBaseUrl), tokenStore: SecureTokenStore());
 
   // 模拟设备的历史和本地名称单独存，不和真机的混在一起。
+  if (noAck) debugPrint('⚠️ 免应答模式（NO_ACK）：不握手，设置指令不等应答。只用于联调，正式版不要打开。');
+
   final simulator = deviceSource == 'sim' ? SimulatedBleCentral.demo() : null;
   final keyPrefix = simulator == null ? '' : 'sim.';
 
@@ -48,6 +55,7 @@ void main() {
       // 启动时从本机恢复历史设备（D-06）和本地名称（D-10），然后开始找设备（D-01）。
       createDeviceService: () => BleDeviceService(
         central: simulator ?? FlutterBluePlusCentral(),
+        noAck: noAck,
         history: SharedPrefsDeviceHistoryStore(
           key: '$keyPrefix${SharedPrefsDeviceHistoryStore.storageKey}',
         ),

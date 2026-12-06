@@ -40,11 +40,12 @@ class FlutterBluePlusCentral implements BleCentral {
   }
 
   @override
-  Stream<BleDevice> scan({required String name, required Duration timeout}) {
+  Stream<BleDevice> scan({required Duration timeout}) {
     late final StreamController<BleDevice> controller;
     StreamSubscription<List<ScanResult>>? results;
     StreamSubscription<bool>? scanning;
-    final seen = <String>{};
+    // 每台设备上次报的内容：onScanResults 每次给的是到目前为止的全部结果，只报有变化的。
+    final reported = <String, BleDevice>{};
     var stopped = false;
 
     Future<void> stop() async {
@@ -66,16 +67,17 @@ class FlutterBluePlusCentral implements BleCentral {
           results = FlutterBluePlus.onScanResults.listen((list) {
             for (final r in list) {
               final advName = r.advertisementData.advName;
-              final found = advName.isNotEmpty ? advName : r.device.platformName;
-              if (found != name) continue;
-              final id = r.device.remoteId.str;
-              if (seen.add(id) && !controller.isClosed) {
-                controller.add(BleDevice(id: id, name: found));
-              }
+              final device = BleDevice(
+                id: r.device.remoteId.str,
+                name: advName.isNotEmpty ? advName : r.device.platformName,
+                rssi: r.rssi,
+              );
+              if (reported[device.id] == device || controller.isClosed) continue;
+              reported[device.id] = device;
+              controller.add(device);
             }
           });
           await _guard(() => FlutterBluePlus.startScan(
-                withNames: [name],
                 timeout: timeout,
                 // Android 12+ 声明了 neverForLocation，扫描不需要打开定位；
                 // Android 11 及以下定位没开时扫不到设备，App 照常显示未连接引导。

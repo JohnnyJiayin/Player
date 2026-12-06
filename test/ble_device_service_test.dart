@@ -43,6 +43,8 @@ void main() {
     DeviceNameStore? names,
     FirmwareVersion? minFirmware,
     DateTime Function()? clock,
+    bool noAck = false,
+    Duration nearbyScanTimeout = scanTimeout,
   }) {
     final s = BleDeviceService(
       central: central,
@@ -51,8 +53,10 @@ void main() {
       clock: clock,
       minFirmware: minFirmware,
       scanTimeout: scanTimeout,
+      nearbyScanTimeout: nearbyScanTimeout,
       retryInterval: retryInterval,
       commandTimeout: commandTimeout,
+      noAck: noAck,
     );
     services.add(s);
     return s;
@@ -63,11 +67,11 @@ void main() {
 
   /// 模拟器上挂好设备后启动 Service，等第一轮找完。
   Future<void> boot(List<SimulatedPeripheral> peripherals,
-      {DeviceHistoryStore? history, FirmwareVersion? minFirmware}) async {
+      {DeviceHistoryStore? history, FirmwareVersion? minFirmware, bool noAck = false}) async {
     for (final p in peripherals) {
       central.add(p);
     }
-    service = start(history: history, minFirmware: minFirmware);
+    service = start(history: history, minFirmware: minFirmware, noAck: noAck);
     await service.ready;
     await until(() => service.devices.any((d) => d.isOnline), reason: '没有设备上线');
   }
@@ -171,15 +175,27 @@ void main() {
     });
   });
 
-  group('#74 兜底：系统里没有已连接的设备时后台扫描', () {
-    test('系统已连接能找到：不扫描', () async {
+  group('#74 App 自动扫描 BLE 并连接（系统设置里连的是传统蓝牙，不会连 BLE）', () {
+    test('快速通道：系统里已经连着的 BLE 设备不等扫描就连上；之后的定时重试不扫描', () async {
       await boot([forms(a)]);
-      await service.refresh();
+      expect(central.scanCount, 0);
+      await Future<void>.delayed(retryInterval * 4);
       expect(central.scanCount, 0);
       expect(central.isScanning, isFalse);
     });
 
-    test('系统里没有：扫描到 FORMS 后自动连接并握手', () async {
+    test('当前设备在线时，refresh（打开设备列表、回到前台）也扫一轮，找到附近别的 FORMS', () async {
+      await boot([forms(a), forms(b, systemConnected: false)]);
+      expect(device(a).isOnline, isTrue);
+      expect(service.devices.map((d) => d.id), isNot(contains(b)));
+
+      await service.refresh();
+      expect(central.scanCount, 1);
+      expect(device(b).isOnline, isTrue);
+      expect(service.currentDevice?.id, a, reason: '找到别的设备不切换当前设备');
+    });
+
+    test('只在广播、系统没连：扫描到 FORMS 后自动连接并握手', () async {
       await boot([forms(a, systemConnected: false)]);
 
       expect(central.scanCount, greaterThan(0));
@@ -431,6 +447,162 @@ void main() {
     });
   });
 
+  group('添加设备：列出附近所有 BLE 设备，用户自己选', () {
+    const c = '5C:F3:70:AA:BB:CC';
+    const d = 'D8:3A:DD:11:22:33';
+
+    test('列出所有在广播的设备：FORMS 在前，其次有名称的按信号强弱，最后没名称的；只列不连', () async {
+      central
+        ..add(forms(a, systemConnected: false)..rssi = -80)
+        ..add(SimulatedPeripheral(id: b, name: 'BT05', systemConnected: false, rssi: -50))
+        ..add(SimulatedPeripheral(id: c, name: '', systemConnected: false, rssi: -40))
+        ..add(SimulatedPeripheral(
+            id: d, name: 'Mi Band', systemConnected: false, rssi: -70, hasTransparentService: false));
+      service = start();
+      await service.ready;
+      service.suspend(); // 不让后台查找先把 FORMS 连走
+
+      final lists = await service.scanNearby().toList();
+      final last = lists.last;
+      expect(last.map((n) => n.id), [a, b, d, c]);
+      expect(last.map((n) => n.isPlayer), [true, false, false, false]);
+      expect(last.first.rssi, -80);
+      expect(last.last.hasName, isFalse);
+      expect(service.devices, isEmpty, reason: '只是列出来，不自动连');
+    });
+
+    test('名称不是 FORMS 的播放器（BLE 广播名不一样）：选了就能连上、成为当前设备、记入历史；之后按设备标识自动重连',
+        () async {
+      final history = InMemoryDeviceHistoryStore();
+      central.add(SimulatedPeripheral(id: b, name: 'BT05', systemConnected: false));
+      await boot([forms(a)], history: history);
+      expect(service.devices.map((d) => d.id), [a], reason: '名称不是 FORMS 的不自动连');
+
+      final found = await service.scanNearby().toList();
+      expect(found.last.map((n) => n.id), contains(b));
+      await service.addDevice(b);
+
+      expect(service.currentDevice, const Device(id: b, name: 'BT05', isOnline: true));
+      expect(service.currentDevice!.canControl, isTrue);
+      expect((await history.load()).first.deviceId, b);
+
+      central.powerOff(b);
+      await until(() => !device(b).isOnline);
+      central.powerOn(b);
+      await until(() => device(b).isOnline, reason: '以前添加过的设备按标识自动重连');
+    });
+
+    test('不是我们的播放器（型号不对 / 没有透传服务）：DeviceNotSupportedException，不加入列表', () async {
+      central
+        ..add(SimulatedPeripheral(
+            id: b, name: 'BT05', systemConnected: false, dsp: SimulatedDsp(modelCode: 0x7F)))
+        ..add(SimulatedPeripheral(
+            id: d, name: 'Mi Band', systemConnected: false, hasTransparentService: false));
+      await boot([forms(a)]);
+      await service.scanNearby().toList();
+
+      await expectLater(service.addDevice(b), throwsA(isA<DeviceNotSupportedException>()));
+      await expectLater(service.addDevice(d), throwsA(isA<DeviceNotSupportedException>()));
+      expect(service.devices.map((d) => d.id), [a]);
+      expect(service.currentDevice?.id, a);
+      expect(central.isConnected(b), isFalse);
+    });
+
+    test('连不上（设备已经关机、走远）：DeviceConnectException', () async {
+      central.add(SimulatedPeripheral(id: b, name: 'BT05', systemConnected: false));
+      await boot([forms(a)]);
+      await service.scanNearby().toList();
+      central.powerOff(b);
+
+      await expectLater(service.addDevice(b), throwsA(isA<DeviceConnectException>()));
+      expect(service.currentDevice?.id, a);
+    });
+
+    test('固件太旧的播放器：照样加进来，显示需要升级固件', () async {
+      central.add(SimulatedPeripheral(
+          id: b, name: 'BT05', systemConnected: false, dsp: SimulatedDsp(legacyFirmware: true)));
+      await boot([forms(a)]);
+      await service.addDevice(b);
+      expect(service.currentDevice?.id, b);
+      expect(service.currentDevice?.problem, DeviceProblem.firmwareUpdateRequired);
+    });
+
+    test('已经在线的设备：直接切换过去', () async {
+      await boot([forms(a), forms(b)]);
+      await until(() => device(b).isOnline);
+      await service.addDevice(b);
+      expect(service.currentDevice?.id, b);
+    });
+
+    test('添加设备页扫描期间后台不扫描；扫描结束后后台恢复', () async {
+      service = start(nearbyScanTimeout: const Duration(seconds: 2));
+      await service.ready;
+      await until(() => central.isScanning, reason: '没有设备时后台在扫描');
+
+      final sub = service.scanNearby().listen((_) {});
+      await pumpEventQueue();
+      final scans = central.scanCount;
+      await Future<void>.delayed(retryInterval * 4);
+      expect(central.scanCount, scans, reason: '后台不再开新的扫描');
+
+      await sub.cancel();
+      await until(() => central.scanCount > scans, reason: '后台恢复扫描');
+    });
+
+    test('NO_ACK：选了带透传服务的设备不握手直接连上', () async {
+      central.add(SimulatedPeripheral(
+          id: b, name: 'BT05', systemConnected: false, dsp: SimulatedDsp(legacyFirmware: true)));
+      await boot([forms(a)], noAck: true);
+      await service.scanNearby().toList();
+      await service.addDevice(b);
+      expect(service.currentDevice, const Device(id: b, name: 'BT05', isOnline: true));
+    });
+  });
+
+  group('免应答模式（NO_ACK，临时）', () {
+    test('固件不回应答：不握手，直接在线、能控制，指令都送到设备，记入历史', () async {
+      final history = InMemoryDeviceHistoryStore();
+      await boot([forms(a, dsp: SimulatedDsp(legacyFirmware: true))],
+          history: history, noAck: true);
+
+      expect(service.currentDevice,
+          const Device(id: a, name: 'FORMS', isOnline: true));
+      expect(service.currentDevice!.canControl, isTrue);
+      expect(dspOf(a).received, isEmpty, reason: '不发 GET_DEVICE_INFO / GET_STATE');
+      expect(service.state, const DeviceState.initial());
+
+      final watch = Stopwatch()..start();
+      await service.setVolume(78);
+      await service.setOutputMode(OutputMode.high);
+      await service.setMuted(true);
+      await service.setOutputTarget(OutputTarget.bluetooth);
+      expect(watch.elapsed, lessThan(commandTimeout), reason: '不等应答');
+
+      expect(service.state.volume, 78);
+      expect(service.state.outputMode, OutputMode.high);
+      expect(service.state.isMuted, isTrue);
+      expect(service.state.outputTarget, OutputTarget.bluetooth);
+      await until(() => dspOf(a).received.length == 4);
+      expect(dspOf(a).received.map((f) => f.cmd),
+          [Cmd.setVolume, Cmd.setGain, Cmd.setMute, Cmd.setOutput]);
+      expect((await history.load()).map((e) => e.deviceId), [a]);
+    });
+
+    test('设备上的按键上报照常更新界面', () async {
+      await boot([forms(a)], noAck: true);
+      dspOf(a).pressButtons(muted: true, volume: 64);
+      await until(() => service.state.isMuted);
+      expect(service.state.volume, 100);
+    });
+
+    test('名称不是 FORMS 的设备照样不连', () async {
+      central.add(SimulatedPeripheral(id: b, name: 'BT05'));
+      await boot([forms(a)], noAck: true);
+      await Future<void>.delayed(retryInterval * 3);
+      expect(service.devices.map((d) => d.id), [a]);
+    });
+  });
+
   group('C-02 / C-03 / C-04 控制', () {
     test('切换输出模式：以设备回传为准，不改变音量', () async {
       await boot([forms(a)]);
@@ -595,7 +767,7 @@ class _DenyScanCentral implements BleCentral {
   final SimulatedBleCentral _inner;
 
   @override
-  Stream<BleDevice> scan({required String name, required Duration timeout}) =>
+  Stream<BleDevice> scan({required Duration timeout}) =>
       Stream.error(const BlePermissionException());
 
   @override

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../models/device.dart';
 import '../models/device_state.dart';
+import '../models/nearby_device.dart';
 import '../models/output_mode.dart';
 import '../models/output_target.dart';
 import '../protocol/protocol_constants.dart';
@@ -137,6 +138,47 @@ class MockDeviceService implements DeviceService {
       _stateController.add(state);
       unawaited(_recordCurrent());
     });
+  }
+
+  /// “添加设备”页扫描到的假设备：一台 FORMS、一台别家设备、一台没有名称的。
+  static const nearbyDevices = <NearbyDevice>[
+    NearbyDevice(id: 'C0:49:EF:00:00:09', name: 'FORMS', rssi: -52, isPlayer: true),
+    NearbyDevice(id: 'D8:3A:DD:11:22:33', name: 'Mi Band 7', rssi: -70),
+    NearbyDevice(id: '5C:F3:70:AA:BB:CC', name: '', rssi: -88),
+  ];
+
+  /// 延迟 [responseDelay] 后给出 [nearbyDevices]，然后结束。
+  @override
+  Stream<List<NearbyDevice>> scanNearby() async* {
+    await Future<void>.delayed(responseDelay);
+    if (_disposed) return;
+    yield [
+      for (final d in nearbyDevices)
+        NearbyDevice(
+          id: d.id,
+          name: d.name,
+          rssi: d.rssi,
+          isPlayer: d.isPlayer,
+          isAdded: _find(d.id) != null,
+        ),
+    ];
+  }
+
+  /// 只有 [nearbyDevices] 里名称是 FORMS 的能加进来，其他的抛 [DeviceNotSupportedException]。
+  @override
+  Future<void> addDevice(String deviceId) async {
+    await Future<void>.delayed(responseDelay);
+    if (_disposed) return;
+    if (_find(deviceId) == null) {
+      final nearby = nearbyDevices.where((d) => d.id == deviceId).firstOrNull;
+      if (nearby == null || !nearby.isPlayer) throw DeviceNotSupportedException(deviceId);
+      _devices.add(Device(id: deviceId, name: nearby.name, isOnline: true));
+      _devicesController.add(devices);
+    }
+    _currentId = deviceId;
+    _currentController.add(currentDevice);
+    _stateController.add(state);
+    unawaited(_recordCurrent());
   }
 
   /// 增益和音量互相独立：只改输出模式。

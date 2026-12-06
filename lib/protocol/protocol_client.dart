@@ -115,6 +115,7 @@ class ProtocolClient {
     this._transport, {
     this.timeout = Protocol.responseTimeout,
     this.busyRetryDelay = Protocol.busyRetryDelay,
+    this.noAck = false,
   }) {
     _subscription = _transport.incoming.listen(
       _onData,
@@ -126,6 +127,13 @@ class ProtocolClient {
   final ProtocolTransport _transport;
   final Duration timeout;
   final Duration busyRetryDelay;
+
+  /// 免应答模式（临时）：现在的样机固件收到指令不回应答，联调时用它确认指令能送到硬件。
+  ///
+  /// 打开后设置指令（SET_GAIN / SET_VOLUME / SET_MUTE / SET_OUTPUT）只发不等应答，
+  /// 直接当作按请求的值执行成功；查询指令（GET_*）照常等应答。主动上报照常处理。
+  /// 固件加上应答后不再需要；默认关闭，正式版走正常的应答流程。
+  final bool noAck;
 
   late final StreamSubscription<Uint8List> _subscription;
   final _decoder = FrameDecoder();
@@ -184,24 +192,24 @@ class ProtocolClient {
 
   /// SET_GAIN（5.3）：设置输出模式（增益 L/M/H 或 LO），返回切换后的实际模式。不改变音量（Q2）。
   Future<OutputMode> setOutputMode(OutputMode mode) =>
-      _call(Cmd.setGain, [OutputModeCodec.encode(mode)], GainAckCodec.decode);
+      _set(Cmd.setGain, [OutputModeCodec.encode(mode)], GainAckCodec.decode, mode);
 
   /// SET_VOLUME（5.4）：[volume] 必须在 0–64。返回设备实际设置的音量 0–64。
   ///
   /// 拖动刻度时只在换算后的硬件音量变化时调用，每 100ms 最多一次（第 7.2 节），由调用方节流。
   Future<int> setVolume(int volume) {
     RangeError.checkValueInInterval(volume, 0, Protocol.maxVolume, 'volume');
-    return _call(Cmd.setVolume, [volume], VolumeCodec.decode);
+    return _set(Cmd.setVolume, [volume], VolumeCodec.decode, volume);
   }
 
   /// 返回设备实际的静音状态。
   Future<bool> setMute(bool muted) =>
-      _call(Cmd.setMute, [muted ? 1 : 0], MuteCodec.decode);
+      _set(Cmd.setMute, [muted ? 1 : 0], MuteCodec.decode, muted);
 
   /// SET_OUTPUT：切换输出方式 USB / 蓝牙，返回切换后的实际输出方式。
   /// 不影响增益、音量和静音（硬件方 2026-12-06 确认）。
-  Future<OutputTarget> setOutputTarget(OutputTarget target) => _call(
-      Cmd.setOutput, [OutputTargetCodec.encode(target)], OutputTargetCodec.decodeData);
+  Future<OutputTarget> setOutputTarget(OutputTarget target) => _set(Cmd.setOutput,
+      [OutputTargetCodec.encode(target)], OutputTargetCodec.decodeData, target);
 
   /// 关闭客户端：未完成的请求以 [ProtocolClosedException] 结束。不会关闭底层通道。
   Future<void> close() async {
@@ -216,6 +224,15 @@ class ProtocolClient {
   }
 
   // ---------------------------------------------------------- 内部
+
+  /// 设置指令。[noAck] 时只发不等应答，返回 [requested]（设备后来回的应答会被当作过期应答丢掉）。
+  Future<T> _set<T>(
+      int cmd, List<int> payload, T Function(List<int> data) decode, T requested) async {
+    if (!noAck) return _call(cmd, payload, decode);
+    _ensureOpen();
+    await _transport.write(Frame(seq: _allocateSeq(), cmd: cmd, payload: payload).encode());
+    return requested;
+  }
 
   /// 发请求、等应答、处理状态码，并把数据解码成 [T]。
   Future<T> _call<T>(

@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../models/device.dart';
 import '../theme/app_theme.dart';
 import '../viewmodels/device_view_model.dart';
+import 'add_device_page.dart';
 import '../widgets/connect_device_guide.dart';
 import '../widgets/firmware_notice.dart';
 import '../widgets/status_dot.dart';
@@ -32,19 +33,33 @@ class DeviceListSheet extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-            child: Text(
-              '我的设备',
-              style: Theme.of(context)
-                  .textTheme
-                  .titleMedium
-                  ?.copyWith(fontWeight: FontWeight.w600),
+            padding: const EdgeInsets.fromLTRB(20, 0, 8, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '我的设备',
+                    style: Theme.of(context)
+                        .textTheme
+                        .titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                ),
+                TextButton.icon(
+                  // 关掉弹层再打开添加设备页；加好后回到主页就是这台设备。
+                  onPressed: () => Navigator.of(context)
+                    ..pop()
+                    ..push(AddDevicePage.route()),
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: const Text(addDeviceLabel),
+                ),
+              ],
             ),
           ),
           if (vm.hasNoOnlineDevice)
             const Padding(
               padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: ConnectDeviceBanner(),
+              child: ConnectDeviceBanner(showAddDevice: false),
             ),
           Flexible(
             child: ListView.separated(

@@ -82,7 +82,7 @@ class DeviceViewModel extends ChangeNotifier {
   /// 一台设备都没有（没有在线设备，也没有历史设备）。
   bool get hasNoDevice => _devices.isEmpty && _current == null;
 
-  /// 没有任何在线设备（D-07：显示“请在系统蓝牙设置中连接设备”）。
+  /// 没有任何在线设备（D-07：显示“请打开播放器，并放在手机附近”）。
   bool get hasNoOnlineDevice => !_devices.any((d) => d.isOnline);
 
   DeviceState get state => _state;

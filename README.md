@@ -13,8 +13,11 @@ Flutter 实现的蓝牙播放器遥控 App，支持 iOS 13+ / Android 8.0+，状
 ./tool/setup.sh          # 生成 ios/、android/，设置最低版本，pub get
 flutter run                               # 真实蓝牙：要真机 + 新固件的播放器
 flutter run --dart-define=DEVICE=sim      # 模拟设备：模拟器上就能跑通设备识别和控制
+flutter run --dart-define=NO_ACK=true     # 临时：样机固件还不回应答时联调（不握手、设置指令不等应答）
 flutter test
 ```
+
+`NO_ACK` 只在固件加上应答之前用：名称是 FORMS 的设备连上就能控制，指令只发不等应答，界面按操作的值显示，不读设备的实际状态。不传就是正常的应答流程。
 
 需要 Flutter 3.35 及以上。包名默认 `com.example.bt_remote`，可用 `ORG=com.yourco ./tool/setup.sh` 修改。
 
@@ -29,8 +32,8 @@ lib/
                             + BleDeviceService（真实设备）、api/（连后端）、Mock 实现
   protocol/                 BLE 控制协议 v0.3 的 App 端实现（纯 Dart，不依赖 BLE 库）
   ble/                      BLE 基础层：flutter_blue_plus 封装、透传通道、模拟的手机蓝牙
-  viewmodels/               DeviceViewModel、ChatViewModel、AdminInboxViewModel、AuthViewModel（只依赖抽象类）
-  views/                    控制主页、设备列表弹层、登录页、聊天页、管理员会话列表、注销确认页、
+  viewmodels/               DeviceViewModel、AddDeviceViewModel、ChatViewModel、AdminInboxViewModel、AuthViewModel（只依赖抽象类）
+  views/                    控制主页、设备列表弹层、添加设备页、登录页、聊天页、管理员会话列表、注销确认页、
                             固件升级教程、模拟器面板
   widgets/                  GainKnob（独立可复用）及其他控件
   theme/app_theme.dart      黑金配色和 ThemeData，所有颜色从这里取
@@ -40,7 +43,8 @@ lib/
 
 `services/ble_device_service.dart` 把 `BleCentral`（手机蓝牙）和 `ProtocolClient`（控制协议）接成 `DeviceService`，ViewModel 和 View 不知道底下是真机还是模拟设备。
 
-- **找设备（D-01、#74）**：先查系统里已经连接、带透传服务 `FFE0`、蓝牙名称是 `FORMS` 的设备；当前设备不在线时再按名称后台扫描（10 秒一轮）。找到后连接并握手（GET_DEVICE_INFO → GET_STATE），握手成功才算“我们的设备”；名称不是 `FORMS`、或者没有透传服务的设备不会出现在列表里。App 在前台时每 2 秒重试，退到后台停止；回到前台、打开设备列表时立刻再找一遍
+- **找设备（D-01、#74）**：App 自己扫描 BLE 并连接，用户不用去系统设置里操作。播放器在系统蓝牙设置里连的是传统蓝牙（音频），控制用的 BLE 透传系统不会替我们连。每轮先查系统里已经连着的 BLE 设备（快速通道，比如 App 之前连上还没断开的），再按名称 `FORMS` 后台扫描 BLE 广播（10 秒一轮）：当前设备不在线时每轮都扫，在线时只在启动、回到前台、打开设备列表时扫一轮，找附近别的设备。找到后连接并握手（GET_DEVICE_INFO → GET_STATE），握手成功才算“我们的设备”；名称不是 `FORMS` 的设备不会自动连。App 在前台时每 2 秒重试，退到后台停止
+- **添加设备**：设备列表弹层右上角、没有设备时的空状态里有“添加设备”，打开后列出附近所有在广播的 BLE 设备（名称、设备标识、信号强度），名称是 `FORMS` 的标为“播放器”排在最前，其次有名称的按信号强弱，没有名称的默认收起。用户点一台就连接并握手：成功后回到主页、它成为当前设备；没有透传服务或型号不对时提示“这台设备不是 FORMS 播放器”；连不上时提示靠近重试。加过的设备记在本机，以后按设备标识自动重连，名称不是 `FORMS` 也可以（比如模块的 BLE 广播名和传统蓝牙名不一样）。这个页面扫描期间后台查找暂停扫描
 - **连接状态（D-02）**：断开后 1 秒内界面变离线，控件不可用；设备回来后自动重连并重新读取状态
 - **上次使用的设备（D-04）、多设备切换（D-05）**：历史设备和本地名称存在本机；启动时当前设备是上次用的那台。切换设备时重新读一次状态
 - **旧固件（D-08）**：连得上但不应答握手（或固件版本太低）的设备显示“需要升级固件”，给出 USB 升级教程和联系客服入口，不能控制；协议版本比 App 新时提示“需要更新 App”
@@ -58,7 +62,7 @@ lib/
 flutter run --dart-define=DEVICE=sim
 ```
 
-预置 5 台设备：两台新固件的 FORMS（已在系统里连接）、一台旧固件的 FORMS（显示“需要升级固件”）、一台关着机的 FORMS（开机后靠后台扫描连上）、一台同样用 `FFE0` 的别家设备（不会出现在 App 里）。
+预置的设备和真机一样都靠 App 扫描发现：两台新固件的 FORMS、一台旧固件的 FORMS（显示“需要升级固件”）、一台关着机的 FORMS（在模拟器面板里开机后扫描到并连上）、一台同样用 `FFE0` 的别家设备 BT05（不会自动连；在“添加设备”里选它会提示不是 FORMS 播放器），另有一个手环和一台没名称的设备，只出现在“添加设备”的列表里。
 
 主页标题显示“播放器控制 · 模拟”，**长按标题**打开模拟器面板：可以让设备关机 / 开机、按设备上的音量和静音键、让下一条指令不应答（看失败提示）。模拟设备的历史和本地名称单独存，不和真机的混在一起。
 
@@ -111,7 +115,7 @@ CI（`.github/workflows/`）：`flutter.yml` 跑 `flutter analyze`、`flutter te
 | 文件 | 内容 |
 | --- | --- |
 | `ble_uuids.dart` | `BleServiceIds`：默认取 `Protocol` 里的透传 UUID（协议 v0.2 第 2 节），测试里可以换成别的 |
-| `ble_central.dart` | `BleCentral` 抽象：蓝牙状态、系统已连接设备、按名称扫描、连接/断开事件、发现服务、Notify、Write Without Response |
+| `ble_central.dart` | `BleCentral` 抽象：蓝牙状态、系统已连接设备、扫描附近所有 BLE 设备（带信号强度）、连接/断开事件、发现服务、Notify、Write Without Response |
 | `flutter_blue_plus_central.dart` | `BleCentral` 的真实实现，整个 App 只有这个文件 import flutter_blue_plus |
 | `ble_protocol_transport.dart` | `ProtocolTransport` 的 BLE 实现：连接 → 发现服务 → 先打开 TX 通知 → 之后才写 RX；断开后再写抛 `BleDisconnectedException` |
 | `simulated_ble_central.dart` | 模拟的手机蓝牙（`DEVICE=sim` 和测试用）：挂若干台模拟设备，能模拟关机、开机、扫描、蓝牙关闭、没有权限 |

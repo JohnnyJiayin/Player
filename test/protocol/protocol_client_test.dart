@@ -442,6 +442,61 @@ void main() {
       await again.close();
     });
   });
+
+  group('免应答模式（NO_ACK，临时）', () {
+    late SimulatedDsp silent;
+    late ProtocolClient c;
+
+    setUp(() {
+      silent = SimulatedDsp(legacyFirmware: true); // 收到指令不回应答，和现在的样机一样
+      c = ProtocolClient(silent, timeout: shortTimeout, noAck: true);
+    });
+
+    tearDown(() async {
+      await c.close();
+      silent.dispose();
+    });
+
+    test('设置指令照常发出，不等应答，直接返回请求的值', () async {
+      final watch = Stopwatch()..start();
+      expect(await c.setOutputMode(OutputMode.high), OutputMode.high);
+      expect(await c.setVolume(40), 40);
+      expect(await c.setMute(true), isTrue);
+      expect(await c.setOutputTarget(OutputTarget.bluetooth), OutputTarget.bluetooth);
+      expect(watch.elapsed, lessThan(shortTimeout));
+
+      await pumpEventQueue();
+      expect(silent.received.map((f) => f.cmd),
+          [Cmd.setGain, Cmd.setVolume, Cmd.setMute, Cmd.setOutput]);
+      expect(silent.received.map((f) => f.payload), [
+        [OutputModeCodec.encode(OutputMode.high)],
+        [40],
+        [1],
+        [OutputTargetCodec.encode(OutputTarget.bluetooth)],
+      ]);
+      expect(silent.received.map((f) => f.seq).toSet(), hasLength(4), reason: '序号照常递增');
+    });
+
+    test('查询指令照常等应答：设备不回就超时', () async {
+      await expectLater(c.getState(), throwsA(isA<ProtocolTimeoutException>()));
+    });
+
+    test('设备其实回了应答也没关系：当作过期应答丢掉', () async {
+      final replying = SimulatedDsp();
+      final c2 = ProtocolClient(replying, timeout: shortTimeout, noAck: true);
+      expect(await c2.setVolume(10), 10);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(replying.status.volume, 10);
+      expect(await c2.getState(), isA<DeviceStatus>());
+      await c2.close();
+      replying.dispose();
+    });
+
+    test('关闭后再发：ProtocolClosedException', () async {
+      await c.close();
+      await expectLater(c.setVolume(1), throwsA(isA<ProtocolClosedException>()));
+    });
+  });
 }
 
 /// 每收到一帧就立即回一个成功应答（数据原样带回），用来测序号分配。

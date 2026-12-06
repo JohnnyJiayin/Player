@@ -7,6 +7,7 @@ import '../ble/ble_protocol_transport.dart';
 import '../ble/ble_uuids.dart';
 import '../models/device.dart';
 import '../models/device_state.dart';
+import '../models/nearby_device.dart';
 import '../models/output_mode.dart';
 import '../models/output_target.dart';
 import '../protocol/messages.dart';
@@ -19,12 +20,18 @@ import 'device_service.dart';
 
 /// 真正的设备 Service：BLE 透传 + 控制协议（协议第 8 节的流程）。
 ///
-/// **找设备（D-01、#74）**，一轮的顺序：
-/// 1. 查系统已连接、带透传服务的设备，只要蓝牙名称是 FORMS 的（或以前确认过的）
-/// 2. 当前设备不在线时，后台扫描名称为 FORMS 的设备，到 [scanTimeout] 停止；全程没有扫描页
+/// **找设备（D-01、#74）**：App 自己扫描 BLE 并连接，用户不用去系统设置里操作。
+/// 播放器在系统蓝牙设置里连的是传统蓝牙（音频），控制用的 BLE 透传系统不会替我们连。一轮的顺序：
+/// 1. 快速通道：查系统里已经连着的 BLE 设备（比如 App 之前连上、还没断开的），只要蓝牙名称是 FORMS 的（或以前确认过的）
+/// 2. 后台扫描名称为 FORMS 的 BLE 广播，到 [scanTimeout] 停止；全程没有扫描页。
+///    当前设备不在线时每轮都扫；在线时只在 [refresh]（启动、回到前台、打开设备列表）时扫一轮，找附近别的设备
+///    扫描报的是附近所有 BLE 设备，这里只连名称是 FORMS 的，以及以前添加过的（按设备标识认，名称不限）
 /// 3. 找到的设备逐台连接并握手：GET_DEVICE_INFO 确认型号，再 GET_STATE 读状态（C-01）
 ///    - 型号不对、没有透传服务：不是我方设备，不显示，这次运行期间不再尝试（N-06）
 ///    - GET_DEVICE_INFO 没应答 / 协议版本不支持 / 固件太旧：显示为“需要升级固件”（D-08）
+///
+/// **添加设备**：[scanNearby] 列出附近所有 BLE 设备，用户选一台后 [addDevice] 连接并握手。
+/// 名称不是 FORMS 的设备（比如模块的 BLE 广播名和传统蓝牙名不一样）也能这样加进来，之后自动重连。
 ///
 /// App 在前台时每 [retryInterval] 再找一轮，所以设备连上后不用手动刷新（D-02），
 /// 断开后重新连上也能自动恢复控制（N-03）；[suspend] 之后停止，[refresh] 恢复。
@@ -46,9 +53,11 @@ class BleDeviceService implements DeviceService {
     this.deviceName = Protocol.deviceName,
     this.minFirmware,
     this.scanTimeout = const Duration(seconds: 10),
+    this.nearbyScanTimeout = const Duration(seconds: 15),
     this.retryInterval = const Duration(seconds: 2),
     this.commandTimeout = Protocol.responseTimeout,
     this.connectTimeout = const Duration(seconds: 15),
+    this.noAck = false,
   })  : _central = central,
         _history = history ?? InMemoryDeviceHistoryStore(),
         _names = names ?? InMemoryDeviceNameStore(),
@@ -74,12 +83,25 @@ class BleDeviceService implements DeviceService {
   /// 一次后台扫描最长多久（#74）。
   final Duration scanTimeout;
 
+  /// “添加设备”页一次扫描多久。
+  final Duration nearbyScanTimeout;
+
   /// 一轮找完之后隔多久再找下一轮。
   final Duration retryInterval;
 
   /// 指令多久没应答算失败（C-06：2 秒）。
   final Duration commandTimeout;
   final Duration connectTimeout;
+
+  /// 免应答模式（临时，`--dart-define=NO_ACK=true`）：现在的样机固件不回应答，联调用。
+  ///
+  /// - 不握手：蓝牙名称是 FORMS、有透传服务就当作我方设备，连上即可控制
+  /// - 设置指令只发不等应答，界面直接按用户操作的值显示（见 [ProtocolClient.noAck]）
+  /// - 不读 GET_STATE：界面先显示上次已知的状态（没有就是默认值），和设备实际状态可能不一致
+  /// - 设备上的按键（NOTIFY_STATE）照常更新界面
+  ///
+  /// 固件加上应答后不再需要；默认关闭。
+  final bool noAck;
 
   /// 启动时读取历史设备和本地名称完成。
   late final Future<void> ready;
@@ -90,8 +112,14 @@ class BleDeviceService implements DeviceService {
   final Map<String, String> _localNames = {};
   String? _currentId;
 
-  /// 正在连接、握手的设备。
-  final Set<String> _attaching = {};
+  /// 正在连接、握手的设备，以及那一次的结果。
+  final Map<String, Future<_Attach>> _attaching = {};
+
+  /// “添加设备”页扫描到的设备，按设备标识。[addDevice] 用它拿到名称。
+  final Map<String, BleDevice> _nearby = {};
+
+  /// 正在进行的“添加设备”扫描有几个。大于 0 时后台查找不扫描（系统同一时间只能有一个扫描）。
+  int _nearbyScans = 0;
 
   /// 确认不是我方设备的（型号不对、没有透传服务）。
   final Set<String> _notOurs = {};
@@ -102,6 +130,9 @@ class BleDeviceService implements DeviceService {
   bool _disposed = false;
 
   Future<void>? _discovering;
+
+  /// 下一轮即使当前设备在线也要扫描（[refresh] 时设置）。
+  bool _scanRequested = false;
   Timer? _retryTimer;
   StreamSubscription<BleDevice>? _scanSub;
   Completer<void>? _scanDone;
@@ -151,6 +182,7 @@ class BleDeviceService implements DeviceService {
   @override
   Future<void> refresh() {
     _active = true;
+    _scanRequested = true;
     return _kick();
   }
 
@@ -196,8 +228,10 @@ class BleDeviceService implements DeviceService {
   Future<void> _discoverOnce() async {
     await ready;
     if (_disposed || !_active || !_adapterOn) return;
+    final scanRequested = _scanRequested;
+    _scanRequested = false;
 
-    // 1. 系统已连接的设备。
+    // 1. 快速通道：系统里已经连着的 BLE 设备。
     List<BleDevice> system;
     try {
       system = await _central.systemDevices(serviceUuids: [_ids.service]);
@@ -211,18 +245,20 @@ class BleDeviceService implements DeviceService {
     }
     await Future.wait(system.where(_isCandidate).map(_attach));
 
-    // 2. 当前设备还不在线：后台扫描（#74）。
-    if (_disposed || !_active || !_adapterOn) return;
-    if (!(currentDevice?.isOnline ?? false)) await _scan();
+    // 2. 扫描 BLE 广播（#74）：当前设备不在线时每轮都扫，在线时只在 refresh 时扫。
+    //    “添加设备”页正在扫描时不扫，那边扫完会再找一轮。
+    if (_disposed || !_active || !_adapterOn || _nearbyScans > 0) return;
+    if (scanRequested || !(currentDevice?.isOnline ?? false)) await _scan();
   }
 
   Future<void> _scan() async {
     final done = Completer<void>();
     final attaching = <Future<void>>[];
+    final seen = <String>{};
     _scanDone = done;
-    _scanSub = _central.scan(name: deviceName, timeout: scanTimeout).listen(
+    _scanSub = _central.scan(timeout: scanTimeout).listen(
       (device) {
-        if (_isCandidate(device)) attaching.add(_attach(device));
+        if (seen.add(device.id) && _isCandidate(device)) attaching.add(_attach(device));
       },
       onError: (Object e) {
         if (e is BlePermissionException) {
@@ -248,17 +284,25 @@ class BleDeviceService implements DeviceService {
     if (done != null && !done.isCompleted) done.complete();
   }
 
-  /// 值得去连接、握手的设备：名称是 FORMS（或以前确认过），还没在线，也没被排除。
+  /// 值得自动去连接、握手的设备：名称是 FORMS（或以前添加过），还没在线，也没被排除。
   bool _isCandidate(BleDevice d) {
-    if (_notOurs.contains(d.id) || _attaching.contains(d.id)) return false;
+    if (_notOurs.contains(d.id) || _attaching.containsKey(d.id)) return false;
     final known = _entries[d.id];
     if (known != null && known.device.isOnline) return false;
     return known != null || d.name.trim().toUpperCase() == deviceName.toUpperCase();
   }
 
   /// 连接并握手（协议第 8 节第 1–4 步）。失败的设备留到下一轮再试。
-  Future<void> _attach(BleDevice found) async {
-    if (!_attaching.add(found.id)) return;
+  /// 同一台设备同时只握手一次：已经在握手时返回那一次的结果。
+  Future<_Attach> _attach(BleDevice found) {
+    final running = _attaching[found.id];
+    if (running != null) return running;
+    final attach = _doAttach(found);
+    _attaching[found.id] = attach;
+    return attach.whenComplete(() => _attaching.remove(found.id));
+  }
+
+  Future<_Attach> _doAttach(BleDevice found) async {
     BleProtocolTransport? transport;
     ProtocolClient? client;
     var keep = false;
@@ -269,9 +313,15 @@ class BleDeviceService implements DeviceService {
         ids: _ids,
         connectTimeout: connectTimeout,
       );
-      client = ProtocolClient(transport, timeout: commandTimeout);
+      client = ProtocolClient(transport, timeout: commandTimeout, noAck: noAck);
+      if (noAck) {
+        if (_disposed || !transport.isConnected) return _Attach.failed;
+        _goOnline(found, transport, client: client);
+        keep = true;
+        return _Attach.online;
+      }
       final result = await client.handshake(minFirmware: minFirmware);
-      if (_disposed || !transport.isConnected) return;
+      if (_disposed || !transport.isConnected) return _Attach.failed;
       switch (result) {
         case HandshakeOk(:final info, :final status):
           _goOnline(found, transport, client: client, info: info, status: status);
@@ -289,9 +339,12 @@ class BleDeviceService implements DeviceService {
           keep = true;
         case HandshakeNotOurDevice():
           _notOurs.add(found.id);
+          return _Attach.notOurs;
       }
+      return _Attach.online;
     } on BleServiceNotFoundException {
       _notOurs.add(found.id);
+      return _Attach.notOurs;
     } on BlePermissionException {
       _setBluetooth(BluetoothStatus.unauthorized);
     } on BleException catch (e) {
@@ -302,12 +355,12 @@ class BleDeviceService implements DeviceService {
     } catch (e, st) {
       debugPrint('连接 ${found.id} 时出错：$e\n$st');
     } finally {
-      _attaching.remove(found.id);
       if (!keep) {
         await client?.close();
         await transport?.close();
       }
     }
+    return _Attach.failed;
   }
 
   void _goOnline(
@@ -326,8 +379,8 @@ class BleDeviceService implements DeviceService {
     entry
       ..device = Device(
         id: id,
-        // 系统查不到名称时沿用以前记下的。
-        name: previous != null && !_hasName(found) ? previous.device.name : found.name,
+        // 这次的名称不是 FORMS（系统查不到名称、或模块广播的是别的名称）时沿用以前记下的。
+        name: previous != null && !_hasName(found) ? previous.device.name : _displayName(found),
         isOnline: true,
         localName: _localNames[id],
         problem: problem,
@@ -350,6 +403,104 @@ class BleDeviceService implements DeviceService {
   }
 
   bool _hasName(BleDevice d) => d.name.trim().toUpperCase() == deviceName.toUpperCase();
+
+  static String _displayName(BleDevice d) => d.name.trim().isEmpty ? '未知设备' : d.name.trim();
+
+  // ---------------------------------------------------------------- 添加设备
+
+  @override
+  Stream<List<NearbyDevice>> scanNearby() {
+    late final StreamController<List<NearbyDevice>> controller;
+    StreamSubscription<BleDevice>? sub;
+    final found = <String, BleDevice>{};
+    var started = false;
+    var finished = false;
+
+    void finish() {
+      if (!started || finished) return;
+      finished = true;
+      unawaited(sub?.cancel());
+      _nearbyScans--;
+      // 后台查找恢复扫描。
+      if (_nearbyScans == 0 && _canDiscover) unawaited(_kick());
+    }
+
+    controller = StreamController<List<NearbyDevice>>(
+      onListen: () {
+        started = true;
+        _nearbyScans++;
+        _stopScan(); // 系统同一时间只能有一个扫描：先停掉后台扫描
+        sub = _central.scan(timeout: nearbyScanTimeout).listen(
+          (device) {
+            found[device.id] = device;
+            _nearby[device.id] = device;
+            controller.add(_sortNearby(found.values));
+          },
+          onError: (Object e) {
+            if (e is BlePermissionException) _setBluetooth(BluetoothStatus.unauthorized);
+            controller.addError(e);
+          },
+          onDone: () {
+            finish();
+            controller.close();
+          },
+        );
+      },
+      onCancel: finish,
+    );
+    return controller.stream;
+  }
+
+  /// 名称是 FORMS 的在前，其次有名称的，最后没名称的；同组内信号强的在前。
+  List<NearbyDevice> _sortNearby(Iterable<BleDevice> found) {
+    int group(NearbyDevice d) => d.isPlayer ? 0 : (d.hasName ? 1 : 2);
+    return [
+      for (final d in found)
+        NearbyDevice(
+          id: d.id,
+          name: d.name.trim(),
+          rssi: d.rssi,
+          isPlayer: _hasName(d),
+          isAdded: _entries[d.id]?.confirmed ?? false,
+        ),
+    ]..sort((a, b) {
+        final byGroup = group(a).compareTo(group(b));
+        if (byGroup != 0) return byGroup;
+        return (b.rssi ?? -999).compareTo(a.rssi ?? -999);
+      });
+  }
+
+  @override
+  Future<void> addDevice(String deviceId) async {
+    await ready;
+    final existing = _entries[deviceId];
+    if (existing == null || !existing.device.isOnline) {
+      // 用户自己选的：以前认定不是我方设备的也再试一次。
+      _notOurs.remove(deviceId);
+      final name = _nearby[deviceId]?.name ?? existing?.device.name ?? '';
+      switch (await _attach(BleDevice(id: deviceId, name: name))) {
+        case _Attach.online:
+          break;
+        case _Attach.notOurs:
+          throw DeviceNotSupportedException(deviceId);
+        case _Attach.failed:
+          throw DeviceConnectException('连接或握手 $deviceId 失败');
+      }
+    }
+    _makeCurrent(deviceId);
+  }
+
+  /// 把刚加进来的设备设为当前设备。
+  void _makeCurrent(String id) {
+    final entry = _entries[id];
+    if (_disposed || entry == null) return;
+    if (_currentId != id) {
+      _currentId = id;
+      _emitCurrent();
+      _stateController.add(state);
+    }
+    if (entry.confirmed) unawaited(_record(id, touch: true));
+  }
 
   // ---------------------------------------------------------------- 连接和蓝牙状态
 
@@ -432,8 +583,8 @@ class BleDeviceService implements DeviceService {
     _stateController.add(state);
     if (!entry.device.canControl) return;
     unawaited(_record(deviceId, touch: true));
-    // C-01：切换到在线设备时重新读一次状态。读不到就先用上次的。
-    await _readState(deviceId);
+    // C-01：切换到在线设备时重新读一次状态。读不到就先用上次的。免应答模式下读不到，不读。
+    if (!noAck) await _readState(deviceId);
   }
 
   Future<void> _readState(String id) async {
@@ -638,6 +789,9 @@ class BleDeviceService implements DeviceService {
     _bluetoothController.close();
   }
 }
+
+/// 一次连接、握手的结果。“需要升级固件”也算 [online]：设备在线，只是不能控制。
+enum _Attach { online, notOurs, failed }
 
 class _Entry {
   _Entry(this.device);

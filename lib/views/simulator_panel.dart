@@ -46,7 +46,7 @@ class _SimulatorPanelState extends State<_SimulatorPanel> {
             Text('设备模拟器', style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
             const SizedBox(height: 4),
             Text(
-              '这里的操作相当于在设备上动手：关机、开机、按设备上的按键。',
+              '这里的操作相当于在设备上动手：关机、开机、按设备上的按键。设备开机后 App 会扫描到并自动连接。',
               style: textTheme.bodySmall?.copyWith(color: AppColors.textSecondary),
             ),
             for (final p in _sim.peripherals) _tile(p, textTheme),
@@ -65,7 +65,7 @@ class _SimulatorPanelState extends State<_SimulatorPanel> {
             ? 'App 已连接'
             : p.systemConnected
                 ? '系统已连接'
-                : '开机，未连接';
+                : '开机，在广播';
     final kind = !p.hasTransparentService || p.name != 'FORMS'
         ? '别家设备'
         : dsp.legacyFirmware
@@ -91,10 +91,8 @@ class _SimulatorPanelState extends State<_SimulatorPanel> {
             children: [
               if (p.poweredOn)
                 _action('关机', () => _sim.powerOff(p.id))
-              else ...[
-                _action('开机并在系统里连接', () => _sim.powerOn(p.id, systemConnected: true)),
-                _action('只开机（靠扫描发现）', () => _sim.powerOn(p.id)),
-              ],
+              else
+                _action('开机', () => _sim.powerOn(p.id)),
               if (_sim.isConnected(p.id) && !dsp.legacyFirmware) ...[
                 _action('音量键 +', () => dsp.pressVolumeKey(up: true)),
                 _action('音量键 −', () => dsp.pressVolumeKey(up: false)),

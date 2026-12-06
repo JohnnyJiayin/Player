@@ -16,6 +16,7 @@ class SimulatedPeripheral {
     this.systemConnected = true,
     this.poweredOn = true,
     this.hasTransparentService = true,
+    this.rssi = -60,
   }) : dsp = dsp ?? SimulatedDsp();
 
   /// 系统设备标识（Android 风格的 MAC 地址）。
@@ -34,6 +35,9 @@ class SimulatedPeripheral {
 
   /// 有没有透传服务 FFE0。没有的是别家的蓝牙设备。
   final bool hasTransparentService;
+
+  /// 扫描时报的信号强度（dBm）。
+  int rssi;
 }
 
 /// 模拟的手机蓝牙（[BleCentral]），固件样机到位之前用它联调（#22）。
@@ -57,17 +61,22 @@ class SimulatedBleCentral implements BleCentral {
     }
   }
 
-  /// 演示用的一组设备（`flutter run --dart-define=DEVICE=sim`）：
-  /// - 两台新固件的 FORMS，已在系统蓝牙设置里连接
+  /// 演示用的一组设备（`flutter run --dart-define=DEVICE=sim`）。和真机一样，
+  /// BLE 都没被系统连上（系统设置里连的是传统蓝牙音频），全靠 App 扫描发现（#74）：
+  /// - 两台新固件的 FORMS
   /// - 一台旧固件的 FORMS：连得上，但不应答 → “需要升级固件”（D-08）
-  /// - 一台开着机但没在系统里连接的 FORMS：先关机，在模拟器面板里开机后靠后台扫描连上（#74）
-  /// - 一台同样用 FFE0 透传的别家设备：不应该出现在 App 里（N-06）
+  /// - 一台先关着机的 FORMS：在模拟器面板里开机后，App 扫描到并连上
+  /// - 一台同样用 FFE0 透传的别家设备：不会自动连；在“添加设备”页手动选它，握手时型号不对 →
+  ///   提示不是我们的播放器（N-06）
+  /// - 一个手环和一台没有名称的设备：没有透传服务，只在“添加设备”页的列表里出现
   factory SimulatedBleCentral.demo() => SimulatedBleCentral(
         latency: const Duration(milliseconds: 150),
         peripherals: [
-          SimulatedPeripheral(id: 'C0:49:EF:00:00:01'),
+          SimulatedPeripheral(id: 'C0:49:EF:00:00:01', systemConnected: false, rssi: -48),
           SimulatedPeripheral(
             id: 'C0:49:EF:00:00:02',
+            systemConnected: false,
+            rssi: -67,
             dsp: SimulatedDsp(
               initial: const DeviceStatus(
                 outputMode: OutputMode.high,
@@ -79,6 +88,8 @@ class SimulatedBleCentral implements BleCentral {
           ),
           SimulatedPeripheral(
             id: 'C0:49:EF:00:00:03',
+            systemConnected: false,
+            rssi: -80,
             dsp: SimulatedDsp(legacyFirmware: true),
           ),
           SimulatedPeripheral(
@@ -93,7 +104,27 @@ class SimulatedBleCentral implements BleCentral {
               ),
             ),
           ),
-          SimulatedPeripheral(id: 'F4:4E:FD:12:34:56', name: 'BT05'),
+          SimulatedPeripheral(
+            id: 'F4:4E:FD:12:34:56',
+            name: 'BT05',
+            systemConnected: false,
+            rssi: -58,
+            dsp: SimulatedDsp(modelCode: 0x7F),
+          ),
+          SimulatedPeripheral(
+            id: 'D8:3A:DD:11:22:33',
+            name: 'Mi Band 7',
+            systemConnected: false,
+            hasTransparentService: false,
+            rssi: -71,
+          ),
+          SimulatedPeripheral(
+            id: '5C:F3:70:AA:BB:CC',
+            name: '',
+            systemConnected: false,
+            hasTransparentService: false,
+            rssi: -88,
+          ),
         ],
       );
 
@@ -196,12 +227,12 @@ class SimulatedBleCentral implements BleCentral {
   }
 
   @override
-  Stream<BleDevice> scan({required String name, required Duration timeout}) {
+  Stream<BleDevice> scan({required Duration timeout}) {
     late final _Scan scan;
     final controller = StreamController<BleDevice>(
       onCancel: () => scan.finish(),
     );
-    scan = _Scan(name, controller, onFinished: (s) => _scans.remove(s));
+    scan = _Scan(controller, onFinished: (s) => _scans.remove(s));
     controller.onListen = () {
       scanCount++;
       try {
@@ -319,8 +350,7 @@ class SimulatedBleCentral implements BleCentral {
   void _report(_Scan scan, _Link link) {
     final p = link.peripheral;
     if (!p.poweredOn || p.systemConnected || link.connected) return;
-    if (p.name != scan.name) return;
-    scan.report(BleDevice(id: p.id, name: p.name));
+    scan.report(BleDevice(id: p.id, name: p.name, rssi: p.rssi));
   }
 
   void _emit(BleConnectionEvent event) {
@@ -339,9 +369,8 @@ class _Link {
 }
 
 class _Scan {
-  _Scan(this.name, this._controller, {required this.onFinished});
+  _Scan(this._controller, {required this.onFinished});
 
-  final String name;
   final StreamController<BleDevice> _controller;
   final void Function(_Scan) onFinished;
   final Set<String> _seen = {};

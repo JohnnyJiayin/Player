@@ -229,7 +229,7 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
   });
 
-  testWidgets('#74：系统里没有已连接的设备 → 后台扫描到 FORMS 自动连上，全程没有扫描页',
+  testWidgets('#74：播放器只在广播（BLE 没被系统连上）→ App 扫描到 FORMS 自动连上，全程没有扫描页',
       (tester) async {
     central.add(SimulatedPeripheral(id: a, systemConnected: false));
     await launch(tester);
@@ -246,12 +246,13 @@ void main() {
 
     expect(find.byType(NoDeviceEmptyState), findsOneWidget);
     expect(find.text(connectDeviceHint), findsOneWidget);
-    await tester.tap(find.text('去设置'));
-    expect(settings.opened, 1);
+    expect(find.text('去设置'), findsNothing, reason: 'App 自己在扫描，不用去系统设置里连');
 
     central.setAdapterState(BleAdapterState.off);
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text(bluetoothOffHint), findsOneWidget);
+    await tester.tap(find.text('去设置'));
+    expect(settings.opened, 1, reason: '蓝牙关着时去系统蓝牙设置打开');
 
     central.setAdapterState(BleAdapterState.unauthorized);
     await tester.pump(const Duration(milliseconds: 100));
@@ -271,7 +272,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     final scansBefore = central.scanCount;
 
-    central.add(SimulatedPeripheral(id: a)); // 用户去系统设置里连上了设备
+    central.add(SimulatedPeripheral(id: a, systemConnected: false)); // App 在后台时播放器开机，在广播
     await tester.pump(const Duration(seconds: 30));
     expect(find.byType(NoDeviceEmptyState), findsOneWidget, reason: '后台不查找');
     expect(central.scanCount, scansBefore, reason: '后台不扫描');

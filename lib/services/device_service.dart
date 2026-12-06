@@ -1,5 +1,6 @@
 import '../models/device.dart';
 import '../models/device_state.dart';
+import '../models/nearby_device.dart';
 import '../models/output_mode.dart';
 import '../models/output_target.dart';
 
@@ -25,6 +26,27 @@ class DeviceCommandException implements Exception {
 
   @override
   String toString() => 'DeviceCommandException(${reason ?? '-'})';
+}
+
+/// 用户在“添加设备”页选的设备不是我们的播放器（没有透传服务，或型号不对）。
+class DeviceNotSupportedException implements Exception {
+  const DeviceNotSupportedException([this.deviceId]);
+
+  final String? deviceId;
+
+  @override
+  String toString() => 'DeviceNotSupportedException(${deviceId ?? '-'})';
+}
+
+/// 连接用户在“添加设备”页选的设备失败：连接超时、设备走远、握手中途断开等。
+class DeviceConnectException implements Exception {
+  const DeviceConnectException([this.reason]);
+
+  /// 给日志看的原因，不显示给用户。
+  final String? reason;
+
+  @override
+  String toString() => 'DeviceConnectException(${reason ?? '-'})';
 }
 
 /// 手机蓝牙能不能用。只影响“找不到设备”时界面上的提示文字。
@@ -71,7 +93,7 @@ abstract class DeviceService {
   Stream<BluetoothStatus> get bluetoothStatusStream;
 
   /// 重新找一遍设备（D-01）：App 启动、回到前台、打开设备列表时调用。
-  /// 先找系统已连接的，找不到再后台扫描（#74）。已经在找时直接等那一次结束。
+  /// 后台扫描附近的设备并自动连接（#74）。已经在找时直接等那一次结束。
   Future<void> refresh();
 
   /// App 退到后台：停止扫描和定时查找，已有的连接保留。再调 [refresh] 恢复。
@@ -79,6 +101,20 @@ abstract class DeviceService {
 
   /// 切换当前设备（D-05）。设备在线时重新读一次状态（C-01）。
   Future<void> selectDevice(String deviceId);
+
+  /// “添加设备”页：扫描附近所有在广播的 BLE 设备。
+  ///
+  /// 每发现一台（或信号强度变了）推一次完整列表：名称是 FORMS 的在前，其次有名称的，
+  /// 同组内信号强的在前。扫描期间后台查找暂停扫描；到时间自动结束流，取消订阅也会停止扫描。
+  /// 蓝牙不可用、没有权限时流里报错后结束。
+  Stream<List<NearbyDevice>> scanNearby();
+
+  /// 连接用户在“添加设备”页选的设备并握手，成功后它成为当前设备，记入“我的设备”，
+  /// 以后按设备标识自动重连（不要求名称是 FORMS）。已经在线的设备直接切换过去。
+  ///
+  /// 不是我们的播放器时抛 [DeviceNotSupportedException]；连不上时抛 [DeviceConnectException]。
+  /// 固件太旧的设备照样加入（显示“需要升级固件”），不抛异常。
+  Future<void> addDevice(String deviceId);
 
   /// 设置输出模式：增益 L / M / H 或 LO 输出（协议 SET_GAIN）。不改变音量。
   ///

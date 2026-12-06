@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:bt_remote/models/device.dart';
 import 'package:bt_remote/models/device_state.dart';
+import 'package:bt_remote/models/nearby_device.dart';
 import 'package:bt_remote/models/output_mode.dart';
 import 'package:bt_remote/models/output_target.dart';
 import 'package:bt_remote/services/device_service.dart';
@@ -52,6 +53,12 @@ class _RecordingDeviceService implements DeviceService {
 
   @override
   Future<void> selectDevice(String deviceId) async {}
+
+  @override
+  Stream<List<NearbyDevice>> scanNearby() => const Stream.empty();
+
+  @override
+  Future<void> addDevice(String deviceId) async {}
 
   @override
   Future<void> setOutputMode(OutputMode mode) async {}

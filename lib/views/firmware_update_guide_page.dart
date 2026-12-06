@@ -13,7 +13,7 @@ class FirmwareUpdateGuidePage extends StatelessWidget {
     '准备一台电脑和一根 USB 数据线。',
     '向客服获取最新固件和升级工具。',
     '用 USB 数据线把播放器连到电脑，按升级工具的提示完成升级。',
-    '升级完成后重启播放器，在手机系统蓝牙设置里重新连接，再回到 App。',
+    '升级完成后重启播放器，放在手机附近打开 App，会自动连接。',
   ];
 
   @override
