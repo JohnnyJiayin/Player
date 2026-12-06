@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:bt_remote/models/device.dart';
 import 'package:bt_remote/models/device_state.dart';
 import 'package:bt_remote/models/gain.dart';
+import 'package:bt_remote/models/output_mode.dart';
 import 'package:bt_remote/models/work_mode.dart';
 import 'package:bt_remote/services/device_service.dart';
 import 'package:bt_remote/services/mock_device_service.dart';
@@ -14,8 +15,7 @@ class _RecordingDeviceService implements DeviceService {
   _RecordingDeviceService({this.state = const DeviceState.initial()});
 
   final volumeCalls = <int>[];
-  final gainCalls = <Gain>[];
-  final loModeCalls = <bool>[];
+  final outputModeCalls = <OutputMode>[];
   final workModeCalls = <WorkMode>[];
   final _state = StreamController<DeviceState>.broadcast();
   final _devices = StreamController<List<Device>>.broadcast();
@@ -70,10 +70,10 @@ class _RecordingDeviceService implements DeviceService {
   Future<void> selectDevice(String deviceId) async {}
 
   @override
-  Future<void> setGain(Gain gain) async => gainCalls.add(gain);
+  Future<void> setOutputMode(OutputMode mode) async => outputModeCalls.add(mode);
 
   @override
-  Future<void> setLoMode(bool lineOut) async => loModeCalls.add(lineOut);
+  Future<void> setLoMode(bool lineOut) async {}
 
   @override
   Future<void> renameDevice(String deviceId, String? localName) async {}
@@ -211,8 +211,7 @@ void main() {
     expect(service.volumeCalls, [60]);
     service.push(lo);
     await tester.pump();
-    expect(vm.isLineOut, isTrue);
-    expect(vm.canAdjustGain, isFalse, reason: 'LO 模式下旋钮置灰');
+    expect(vm.outputMode, OutputMode.lineOut, reason: 'LO 模式下旋钮在 LO 档');
     expect(vm.isVolumeFixed, isTrue);
     expect(vm.canAdjustVolume, isFalse);
     expect(vm.volume, 100);
@@ -233,8 +232,7 @@ void main() {
     // 切回增益档：显示设备里原来的音量，又能调了。
     service.push(lo.copyWith(isLineOut: false));
     await tester.pump();
-    expect(vm.canAdjustGain, isTrue);
-    expect(vm.gain, Gain.high);
+    expect(vm.outputMode, OutputMode.high);
     expect(vm.isVolumeFixed, isFalse);
     expect(vm.volume, 30);
     expect(vm.sliderVolume, 30);
@@ -280,43 +278,17 @@ void main() {
     service.dispose();
   });
 
-  test('C-02 旋钮 L/M/H：G 模式下转动发 SET_GAIN，界面等回传', () async {
+  test('旋钮档位：LO 模式下在 LO 档，否则在 gain 的档位；转旋钮交给 Service', () async {
     final service = _RecordingDeviceService();
     final vm = DeviceViewModel(service);
-    expect(vm.gain, Gain.mid);
-    expect(vm.canAdjustGain, isTrue);
-
-    vm.setGain(Gain.high);
-    expect(service.gainCalls, [Gain.high]);
-    expect(vm.gain, Gain.mid, reason: '设备还没回传');
-    service.push(const DeviceState(gain: Gain.high, volume: 50, isMuted: false));
-    await Future<void>.delayed(Duration.zero);
-    expect(vm.gain, Gain.high);
-    vm.dispose();
-    service.dispose();
-  });
-
-  test('C-02 G | LO 开关：发 SET_LO_MODE；LO 模式下旋钮置灰，转不动', () async {
-    final service = _RecordingDeviceService();
-    final vm = DeviceViewModel(service);
-    expect(vm.isLineOut, isFalse);
-
-    vm.setLoMode(false);
-    expect(service.loModeCalls, isEmpty, reason: '和当前一样时不发');
-    vm.setLoMode(true);
-    expect(service.loModeCalls, [true]);
-    expect(vm.isLineOut, isFalse, reason: '设备还没回传');
+    expect(vm.outputMode, OutputMode.mid);
 
     service.push(const DeviceState(gain: Gain.low, isLineOut: true, volume: 50, isMuted: false));
     await Future<void>.delayed(Duration.zero);
-    expect(vm.isLineOut, isTrue);
-    expect(vm.gain, Gain.low, reason: '旋钮停在设备报的档位');
-    expect(vm.canAdjustGain, isFalse);
-    vm.setGain(Gain.high);
-    expect(service.gainCalls, isEmpty, reason: 'LO 模式下旋钮转不动');
+    expect(vm.outputMode, OutputMode.lineOut);
 
-    vm.setLoMode(false);
-    expect(service.loModeCalls, [true, false]);
+    vm.setOutputMode(OutputMode.high);
+    expect(service.outputModeCalls, [OutputMode.high]);
     vm.dispose();
     service.dispose();
   });

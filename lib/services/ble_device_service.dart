@@ -8,6 +8,7 @@ import '../ble/ble_uuids.dart';
 import '../models/device.dart';
 import '../models/device_state.dart';
 import '../models/gain.dart';
+import '../models/output_mode.dart';
 import '../models/work_mode.dart';
 import '../protocol/messages.dart';
 import '../protocol/protocol_client.dart';
@@ -34,7 +35,7 @@ import 'device_service.dart';
 ///
 /// **控制（C-02 ~ C-06）**：指令成功后用应答里的值更新状态；2 秒没应答或设备拒绝时
 /// 把设备当前值重新推给界面，再抛 [DeviceCommandException]。设备上的操作和低电量变化（NOTIFY_STATE）随时更新状态。
-/// 增益旋钮 L/M/H 发 SET_GAIN（[setGain]），旋钮下方的 G | LO 开关发 SET_LO_MODE（[setLoMode]）。
+/// 增益旋钮的 L/M/H/LO 四档按 C-02 的规则拆成 SET_LO_MODE / SET_GAIN（[setOutputMode]）。
 /// 音量在这里换算：界面 0–100 ↔ 硬件 0–64（`volume_scale.dart`）。
 class BleDeviceService implements DeviceService {
   BleDeviceService({
@@ -449,16 +450,28 @@ class BleDeviceService implements DeviceService {
 
   // ---------------------------------------------------------------- 控制
 
+  /// C-02：转到 LO 发 SET_LO_MODE(01)；转到 L/M/H 时，LO 模式下先发 SET_LO_MODE(00)，成功后再发 SET_GAIN。
+  /// 两条指令都发给调用时的那台设备；第一条失败就不发第二条。
   @override
-  Future<void> setGain(Gain gain) => _command<Gain>(
-        (client) => client.setGain(gain),
-        (state, actual) => state.copyWith(gain: actual),
-      );
+  Future<void> setOutputMode(OutputMode mode) async {
+    final id = _currentId;
+    final gain = mode.gain;
+    if (gain == null) return _setLoMode(true, deviceId: id);
+    if (id != null && _stateOf(id).isLineOut) await _setLoMode(false, deviceId: id);
+    await _command<Gain>(
+      (client) => client.setGain(gain),
+      (state, actual) => state.copyWith(gain: actual),
+      deviceId: id,
+    );
+  }
 
   @override
-  Future<void> setLoMode(bool lineOut) => _command<bool>(
+  Future<void> setLoMode(bool lineOut) => _setLoMode(lineOut);
+
+  Future<void> _setLoMode(bool lineOut, {String? deviceId}) => _command<bool>(
         (client) => client.setLoMode(lineOut),
         (state, actual) => state.copyWith(isLineOut: actual),
+        deviceId: deviceId,
       );
 
   @override
@@ -486,13 +499,14 @@ class BleDeviceService implements DeviceService {
         (state, actual) => state.copyWith(workMode: actual),
       );
 
-  /// 给当前设备发一条设置指令。改的是发起调用时的那台设备，不受等待期间切换设备的影响。
+  /// 给当前设备（或 [deviceId]）发一条设置指令。改的是发起调用时的那台设备，不受等待期间切换设备的影响。
   Future<void> _command<T>(
     Future<T> Function(ProtocolClient client) send,
     DeviceState Function(DeviceState state, T actual) apply, {
     DeviceState Function(DeviceState state, T current)? onRejected,
+    String? deviceId,
   }) async {
-    final id = _currentId;
+    final id = deviceId ?? _currentId;
     final entry = _entries[id];
     final client = entry?.client;
     if (id == null || entry == null || client == null || !entry.device.canControl) {

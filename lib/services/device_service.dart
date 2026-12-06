@@ -1,6 +1,6 @@
 import '../models/device.dart';
 import '../models/device_state.dart';
-import '../models/gain.dart';
+import '../models/output_mode.dart';
 import '../models/work_mode.dart';
 
 /// 设备离线时调用控制方法抛出。
@@ -80,15 +80,15 @@ abstract class DeviceService {
   /// 切换当前设备（D-05）。设备在线时重新读一次状态（C-01）。
   Future<void> selectDevice(String deviceId);
 
-  /// 转动增益旋钮到 L / M / H（PRD C-02，协议 SET_GAIN）。不改变 LO 模式和音量。
-  /// 旋钮只在增益模式（G）下能转，LO 模式下由界面拦住。
+  /// 转动增益旋钮到 [mode]（PRD C-02）。不改变音量。按协议 v0.4 第 8 节发指令：
+  /// - 转到 L / M / H：当前是 LO 模式时先发 SET_LO_MODE(00)，成功后再发 SET_GAIN；否则直接发 SET_GAIN
+  /// - 转到 LO：发 SET_LO_MODE(01)
   ///
   /// 几个 set 方法共同的约定：当前设备离线（或需要升级固件）时抛 [DeviceOfflineException]；
   /// 设备没有执行成功时抛 [DeviceCommandException]（C-06）。
-  Future<void> setGain(Gain gain);
+  Future<void> setOutputMode(OutputMode mode);
 
-  /// 旋钮下方的 G | LO 开关（PRD C-02，协议 SET_LO_MODE）：true 切到 LO，false 回到增益模式 G。
-  /// 不改变增益档位和音量。
+  /// 切换 LO 模式（协议 SET_LO_MODE）：true 切到 LO，false 回到增益模式。不改变增益档位和音量。
   Future<void> setLoMode(bool lineOut);
 
   /// [volume] 是界面音量 0–100，由 Service 换算成硬件音量 0–64 下发。

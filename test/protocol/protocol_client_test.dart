@@ -331,21 +331,18 @@ void main() {
       expect((await next as StateChanged).status.volume, 13);
     });
 
-    test('设备上的增益键 L → M → H → L、G / LO 键：各改各的字段', () async {
+    test('设备上的模式键：L → M → H → LO → L，LO 时 gain 保留 H', () async {
       await client.setGain(Gain.low);
       final got = <DeviceStatus>[];
       final sub = client.notifications.listen((n) => got.add((n as StateChanged).status));
-      dsp.pressGainKey();
-      dsp.pressGainKey();
-      dsp.pressLoKey();
-      dsp.pressGainKey();
-      dsp.pressLoKey();
+      for (var i = 0; i < 4; i++) {
+        dsp.pressModeKey();
+      }
       await Future<void>.delayed(Duration.zero);
       expect(got.map((s) => (s.gain, s.isLineOut)), [
         (Gain.mid, false),
         (Gain.high, false),
         (Gain.high, true),
-        (Gain.low, true),
         (Gain.low, false),
       ]);
       await sub.cancel();

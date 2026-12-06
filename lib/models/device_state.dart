@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import 'gain.dart';
+import 'output_mode.dart';
 import 'work_mode.dart';
 
 /// 界面上的设备状态（协议 v0.4）：增益、LO 模式、音量、静音、工作模式、低电量。
@@ -29,11 +30,10 @@ class DeviceState {
   /// 界面音量 0–100。
   static const maxVolume = 100;
 
-  /// 增益档位 L / M / H，就是旋钮的档位。LO 模式下旋钮置灰，仍停在设备报的 gain 上
-  /// （协议第 9 节待确认，建议是切到 LO 前的档位）。
+  /// 增益档位 L / M / H。LO 模式下是设备报的 gain（协议第 9 节待确认，建议是切到 LO 前的档位）。
   final Gain gain;
 
-  /// LO 模式（协议 lo_mode = `01`），旋钮下方 G | LO 开关的 LO 一侧。为 true 时旋钮置灰不能转。
+  /// LO 模式（协议 lo_mode = `01`）。为 true 时旋钮停在 LO 档。
   final bool isLineOut;
 
   /// 界面音量，0–[maxVolume]。
@@ -45,6 +45,9 @@ class DeviceState {
 
   /// 设备报了低电量（PRD D-03）。设备不提供电量百分比。
   final bool isLowBattery;
+
+  /// 旋钮所在的档位：LO 模式下是 LO，否则是 [gain]。
+  OutputMode get outputMode => OutputMode.of(gain, isLineOut: isLineOut);
 
   DeviceState copyWith({
     Gain? gain,

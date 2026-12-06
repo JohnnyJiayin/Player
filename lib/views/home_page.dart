@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../ble/simulated_ble_central.dart';
-import '../models/gain.dart';
+import '../models/output_mode.dart';
 import '../theme/app_theme.dart';
 import '../viewmodels/auth_view_model.dart';
 import '../viewmodels/chat_view_model.dart';
@@ -14,7 +14,6 @@ import '../widgets/connect_device_guide.dart';
 import '../widgets/device_card.dart';
 import '../widgets/firmware_notice.dart';
 import '../widgets/gain_knob.dart';
-import '../widgets/lo_mode_switch.dart';
 import '../widgets/low_battery.dart';
 import '../widgets/mute_switch.dart';
 import '../widgets/offline_guard.dart';
@@ -28,18 +27,18 @@ import 'support_entry.dart';
 class HomePage extends StatelessWidget {
   const HomePage({super.key});
 
-  /// 旋钮三档，从左到右 L / M / H：L 在最左，M 在正中，H 在最右（C-02）。
   static final List<String> _gainLabels = [
-    for (final g in Gain.values) g.label,
+    for (final m in OutputMode.values) m.label,
   ];
 
   /// 各档指示灯和指示线的颜色，顺序和 [_gainLabels] 一致。
   static final List<Color> _gainColors = [
-    for (final g in Gain.values)
-      switch (g) {
-        Gain.low => AppColors.modeLow,
-        Gain.mid => AppColors.modeMid,
-        Gain.high => AppColors.modeHigh,
+    for (final m in OutputMode.values)
+      switch (m) {
+        OutputMode.low => AppColors.modeLow,
+        OutputMode.mid => AppColors.modeMid,
+        OutputMode.high => AppColors.modeHigh,
+        OutputMode.lineOut => AppColors.modeLineOut,
       },
   ];
 
@@ -118,9 +117,9 @@ class HomePage extends StatelessWidget {
     );
   }
 
-  /// 增益旋钮和下方的 G | LO 开关、静音和工作模式（蓝牙 / USB）、音量。
+  /// 增益旋钮、静音和工作模式（蓝牙 / USB）、音量。
   /// 设备离线时全部置灰，点击提示“设备已离线”（C-07）。
-  /// LO 模式下旋钮置灰不能转（和离线时一样），音量固定 100，刻度窗变暗、不能拖。
+  /// LO 模式下音量固定 100，刻度窗变暗、不能拖。
   List<Widget> _controls(DeviceViewModel vm) {
     final offline = !vm.canControl;
     return [
@@ -140,28 +139,15 @@ class HomePage extends StatelessWidget {
                   size: size,
                   labels: _gainLabels,
                   indicatorColors: _gainColors,
-                  selectedIndex: vm.gain.index,
-                  enabled: vm.canAdjustGain,
-                  onChanged: (i) => vm.setGain(Gain.values[i]),
+                  selectedIndex: vm.outputMode.index,
+                  enabled: !offline,
+                  onChanged: (i) => vm.setOutputMode(OutputMode.values[i]),
                 ),
               ),
             );
           },
         ),
       ),
-      // C-02：旋钮下方的 G | LO 开关。
-      OfflineGuard(
-        isOffline: offline,
-        child: _Dimmed(
-          dimmed: offline,
-          child: LoModeSwitch(
-            value: vm.isLineOut,
-            enabled: !offline,
-            onChanged: vm.setLoMode,
-          ),
-        ),
-      ),
-      const SizedBox(height: 12),
       // 静音和工作模式（C-08）并排；屏幕太窄时工作模式换到下一行。
       Wrap(
         alignment: WrapAlignment.center,
