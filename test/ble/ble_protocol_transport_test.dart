@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'package:bt_remote/ble/ble_central.dart';
 import 'package:bt_remote/ble/ble_protocol_transport.dart';
 import 'package:bt_remote/ble/ble_uuids.dart';
-import 'package:bt_remote/models/output_mode.dart';
+import 'package:bt_remote/models/gain.dart';
 import 'package:bt_remote/protocol/protocol_client.dart';
 import 'package:bt_remote/protocol/protocol_constants.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -54,7 +54,7 @@ void main() {
     expect(r, isA<HandshakeOk>());
     expect((r as HandshakeOk).status, central.dsp.status);
 
-    expect(await client.setOutputMode(OutputMode.high), OutputMode.high);
+    expect(await client.setGain(Gain.high), Gain.high);
     expect(await client.setVolume(12), central.dsp.status.volume);
     expect(await client.setMute(true), isTrue);
     await client.close();

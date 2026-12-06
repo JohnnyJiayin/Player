@@ -14,10 +14,11 @@ import '../widgets/connect_device_guide.dart';
 import '../widgets/device_card.dart';
 import '../widgets/firmware_notice.dart';
 import '../widgets/gain_knob.dart';
+import '../widgets/low_battery.dart';
 import '../widgets/mute_switch.dart';
 import '../widgets/offline_guard.dart';
-import '../widgets/output_target_switch.dart';
 import '../widgets/volume_panel.dart';
+import '../widgets/work_mode_switch.dart';
 import 'device_list_sheet.dart';
 import 'simulator_panel.dart';
 import 'support_entry.dart';
@@ -86,12 +87,20 @@ class HomePage extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
                 child: Column(
                   children: [
+                    // D-03：设备报低电量时顶部横幅提示，同一次连接只弹一次。
+                    if (vm.showLowBatteryBanner) ...[
+                      LowBatteryBanner(
+                        message: DeviceViewModel.lowBatteryMessage,
+                        onClose: vm.dismissLowBatteryBanner,
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     // D-07：只有历史离线设备时，设备卡片上方加提示条。
                     if (vm.hasNoOnlineDevice) ...[
                       const ConnectDeviceBanner(),
                       const SizedBox(height: 12),
                     ],
-                    DeviceCard(device: vm.currentDevice),
+                    DeviceCard(device: vm.currentDevice, isLowBattery: vm.isLowBattery),
                     const SizedBox(height: 16),
                     // D-08：设备连上了但固件不支持控制时，控制区换成升级提示。
                     if (problem != null)
@@ -108,23 +117,12 @@ class HomePage extends StatelessWidget {
     );
   }
 
-  /// 输出方式（USB / 蓝牙）、增益旋钮、静音、音量。
+  /// 增益旋钮、静音和工作模式（蓝牙 / USB）、音量。
   /// 设备离线时全部置灰，点击提示“设备已离线”（C-07）。
-  /// LO 输出时音量固定 100，刻度窗变暗、不能拖。
+  /// LO 模式下音量固定 100，刻度窗变暗、不能拖。
   List<Widget> _controls(DeviceViewModel vm) {
     final offline = !vm.canControl;
     return [
-      OfflineGuard(
-        isOffline: offline,
-        child: _Dimmed(
-          dimmed: offline,
-          child: OutputTargetSwitch(
-            value: vm.outputTarget,
-            enabled: !offline,
-            onChanged: vm.setOutputTarget,
-          ),
-        ),
-      ),
       // 旋钮占据剩余空间，按可用宽高取较小值，保证小屏也放得下，无需滚动
       // （滚动视图会和旋钮的拖动手势抢手势）。
       Expanded(
@@ -150,16 +148,35 @@ class HomePage extends StatelessWidget {
           },
         ),
       ),
-      OfflineGuard(
-        isOffline: offline,
-        child: _Dimmed(
-          dimmed: offline,
-          child: MuteSwitch(
-            value: vm.isMuted,
-            enabled: !offline,
-            onChanged: vm.setMuted,
+      // 静音和工作模式（C-08）并排；屏幕太窄时工作模式换到下一行。
+      Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 12,
+        runSpacing: 8,
+        children: [
+          OfflineGuard(
+            isOffline: offline,
+            child: _Dimmed(
+              dimmed: offline,
+              child: MuteSwitch(
+                value: vm.isMuted,
+                enabled: !offline,
+                onChanged: vm.setMuted,
+              ),
+            ),
           ),
-        ),
+          OfflineGuard(
+            isOffline: offline,
+            child: _Dimmed(
+              dimmed: offline,
+              child: WorkModeSwitch(
+                value: vm.workMode,
+                enabled: !offline,
+                onChanged: vm.setWorkMode,
+              ),
+            ),
+          ),
+        ],
       ),
       const SizedBox(height: 16),
       OfflineGuard(

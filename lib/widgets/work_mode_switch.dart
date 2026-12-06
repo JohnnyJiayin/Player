@@ -1,25 +1,28 @@
 import 'package:flutter/material.dart';
 
-import '../models/output_target.dart';
+import '../models/work_mode.dart';
 import '../theme/app_theme.dart';
 
-/// 输出方式切换：USB / 蓝牙 两段的分段按钮，当前那一段用香槟金高亮。
+/// 工作模式切换（PRD C-08）：“蓝牙 | USB”两段的分段按钮，当前那一段用香槟金高亮。
 /// 外观和 [MuteSwitch] 一致。禁用（离线）时的置灰由外层统一处理。
-class OutputTargetSwitch extends StatelessWidget {
-  const OutputTargetSwitch({
+class WorkModeSwitch extends StatelessWidget {
+  const WorkModeSwitch({
     super.key,
     required this.value,
     required this.onChanged,
     this.enabled = true,
   });
 
-  final OutputTarget value;
-  final ValueChanged<OutputTarget> onChanged;
+  final WorkMode value;
+  final ValueChanged<WorkMode> onChanged;
   final bool enabled;
 
-  static IconData _iconOf(OutputTarget t) => switch (t) {
-    OutputTarget.usb => Icons.usb_rounded,
-    OutputTarget.bluetooth => Icons.bluetooth_rounded,
+  /// 从左到右的顺序：蓝牙在前（PRD C-08）。
+  static const order = [WorkMode.bluetooth, WorkMode.usb];
+
+  static IconData _iconOf(WorkMode m) => switch (m) {
+    WorkMode.usb => Icons.usb_rounded,
+    WorkMode.bluetooth => Icons.bluetooth_rounded,
   };
 
   @override
@@ -34,8 +37,8 @@ class OutputTargetSwitch extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          for (final t in OutputTarget.values) ...[
-            if (t.index > 0) const SizedBox(width: 2),
+          for (final t in order) ...[
+            if (t != order.first) const SizedBox(width: 2),
             _Segment(
               icon: _iconOf(t),
               label: t.label,
@@ -69,7 +72,7 @@ class _Segment extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
-      label: '$label输出',
+      label: '$label模式',
       excludeSemantics: true,
       child: Material(
         type: MaterialType.transparency,

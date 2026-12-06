@@ -2,7 +2,7 @@
 
 Flutter 实现的蓝牙播放器遥控 App，支持 iOS 13+ / Android 8.0+，状态管理用 provider（ChangeNotifier）。
 
-- 设备：默认走真实蓝牙（BLE 控制协议 v0.3）；新固件样机到位前可以用模拟设备联调（`DEVICE=sim`，见下文）
+- 设备：默认走真实蓝牙（BLE 控制协议 v0.4）；新固件样机到位前可以用模拟设备联调（`DEVICE=sim`，见下文）
 - 登录和客服聊天：默认 Mock；传 `API_BASE_URL` 后连 `server/` 里的后端
 
 ## 运行
@@ -27,7 +27,7 @@ lib/
   models/                   Device、OutputMode、DeviceState、ChatMessage、ConversationSummary
   services/                 DeviceService / ChatService / AuthService 抽象类
                             + BleDeviceService（真实设备）、api/（连后端）、Mock 实现
-  protocol/                 BLE 控制协议 v0.3 的 App 端实现（纯 Dart，不依赖 BLE 库）
+  protocol/                 BLE 控制协议 v0.4 的 App 端实现（纯 Dart，不依赖 BLE 库）
   ble/                      BLE 基础层：flutter_blue_plus 封装、透传通道、模拟的手机蓝牙
   viewmodels/               DeviceViewModel、ChatViewModel、AdminInboxViewModel、AuthViewModel（只依赖抽象类）
   views/                    控制主页、设备列表弹层、登录页、聊天页、管理员会话列表、注销确认页、
@@ -43,7 +43,7 @@ lib/
 - **找设备（D-01、#74）**：先查系统里已经连接、带透传服务 `FFE0`、蓝牙名称是 `FORMS` 的设备；当前设备不在线时再按名称后台扫描（10 秒一轮）。找到后连接并握手（GET_DEVICE_INFO → GET_STATE），握手成功才算“我们的设备”；名称不是 `FORMS`、或者没有透传服务的设备不会出现在列表里。App 在前台时每 2 秒重试，退到后台停止；回到前台、打开设备列表时立刻再找一遍
 - **连接状态（D-02）**：断开后 1 秒内界面变离线，控件不可用；设备回来后自动重连并重新读取状态
 - **上次使用的设备（D-04）、多设备切换（D-05）**：历史设备和本地名称存在本机；启动时当前设备是上次用的那台。切换设备时重新读一次状态
-- **旧固件（D-08）**：连得上但不应答握手（或固件版本太低）的设备显示“需要升级固件”，给出 USB 升级教程和联系客服入口，不能控制；协议版本比 App 新时提示“需要更新 App”
+- **旧固件（D-08）**：连得上但不应答握手（或回“协议版本不支持”）的设备显示“需要升级固件”，给出 USB 升级教程和联系客服入口，不能控制；协议版本比 App 新时提示“需要更新 App”
 - **控制（C-01 ~ C-04、C-07）**：输出模式四档 L / M / H / LO、音量、静音都以设备应答和主动上报为准；设备上按键改了状态，界面跟着变
 - **失败处理（C-06）**：2 秒没应答或设备拒绝时提示“设置失败，请重试”，界面回到设备的真实状态；设备忙时自动重发一次
 - **蓝牙没开 / 没有权限**：空状态里提示打开蓝牙或去系统设置授权
@@ -80,7 +80,7 @@ flutter run --dart-define=DEVICE=sim
 
 ## 控制协议（protocol/）
 
-对应《播放器遥控 BLE 控制协议 v0.3（草案）》，章节号在代码注释里标出。
+对应《播放器遥控 BLE 控制协议 v0.4（草案）》，章节号在代码注释里标出。
 
 | 文件 | 内容 |
 | --- | --- |
@@ -90,7 +90,7 @@ flutter run --dart-define=DEVICE=sim
 | `protocol_transport.dart` | 透传通道抽象：BLE 实现写 RX、听 TX Notify |
 | `volume_scale.dart` | 界面 0–100 ↔ 硬件 0–64 的换算（`uiToDevice` / `deviceToUi` / `uiForDeviceVolume`），App 里唯一做换算的地方 |
 | `protocol_client.dart` | 序号分配、按序号匹配应答、2 秒超时、03/04 自动重发、主动上报、第 8 节握手 |
-| `simulated_dsp.dart` | 按协议应答的模拟设备：增益和音量互相独立，音量 0–64（初始 32，按键 ±4），没有电量和序列号（2026-12-04 硬件方答复）；能模拟旧固件、指令超时、断开重连 |
+| `simulated_dsp.dart` | 按协议应答的模拟设备：增益 L/M/H 和 LO 模式两个字段，增益和音量互相独立，音量 0–64（初始 32，按键 ±4），工作模式 USB / 蓝牙，只报是否低电量，没有序列号和固件版本号（2026-12-04、12-06 硬件方答复）；能模拟旧固件、指令超时、断开重连 |
 
 `test/protocol/frame_test.dart` 把协议文档里的全部示例帧当作测试向量，文档改示例时要同步改这里。
 

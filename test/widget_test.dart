@@ -1,20 +1,21 @@
 import 'package:bt_remote/app.dart';
-import 'package:bt_remote/models/output_target.dart';
+import 'package:bt_remote/models/work_mode.dart';
 import 'package:bt_remote/services/mock_auth_service.dart';
 import 'package:bt_remote/services/mock_chat_service.dart';
 import 'package:bt_remote/services/mock_device_service.dart';
 import 'package:bt_remote/theme/app_theme.dart';
 import 'package:bt_remote/widgets/gain_knob.dart';
 import 'package:bt_remote/widgets/mute_switch.dart';
-import 'package:bt_remote/widgets/output_target_switch.dart';
+import 'package:bt_remote/widgets/low_battery.dart';
 import 'package:bt_remote/widgets/radio_dial_volume.dart';
+import 'package:bt_remote/widgets/work_mode_switch.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'connect_device_guide_test.dart' show FakeSystemSettings;
 
-Widget _app() => BtRemoteApp(
-      createDeviceService: MockDeviceService.new,
+Widget _app({MockDeviceService Function()? device}) => BtRemoteApp(
+      createDeviceService: device ?? MockDeviceService.new,
       // 聊天需要登录（L-01），这里的聊天用例都从已登录开始。
       createAuthService: () => MockAuthService(initialUser: MockAuthService.demoUser),
       createChatService: (_) => MockChatService(failureRate: 0),
@@ -36,22 +37,65 @@ void main() {
     expect(find.text('蓝牙'), findsOneWidget);
   });
 
-  testWidgets('输出方式开关：USB / 蓝牙 切换，以 Service 回传为准（延迟 100ms）', (tester) async {
+  testWidgets('C-08 工作模式开关：“蓝牙 | USB”，放在静音开关旁边，以 Service 回传为准（延迟 100ms）',
+      (tester) async {
     await tester.pumpWidget(_app());
 
-    OutputTarget target() =>
-        tester.widget<OutputTargetSwitch>(find.byType(OutputTargetSwitch)).value;
-    expect(target(), OutputTarget.usb);
+    WorkMode mode() => tester.widget<WorkModeSwitch>(find.byType(WorkModeSwitch)).value;
+    expect(mode(), WorkMode.usb);
+
+    // 蓝牙在左、USB 在右；和静音开关在同一行。
+    final bt = tester.getCenter(find.text('蓝牙'));
+    final usb = tester.getCenter(find.text('USB'));
+    expect(bt.dx, lessThan(usb.dx));
+    final mute = tester.getCenter(find.byType(MuteSwitch));
+    expect((tester.getCenter(find.byType(WorkModeSwitch)).dy - mute.dy).abs(), lessThan(1));
 
     await tester.tap(find.text('蓝牙'));
     await tester.pump();
-    expect(target(), OutputTarget.usb, reason: '设备还没回传');
+    expect(mode(), WorkMode.usb, reason: '设备还没回传');
     await tester.pump(const Duration(milliseconds: 120));
-    expect(target(), OutputTarget.bluetooth);
+    expect(mode(), WorkMode.bluetooth);
 
     await tester.tap(find.text('USB'));
     await tester.pump(const Duration(milliseconds: 120));
-    expect(target(), OutputTarget.usb);
+    expect(mode(), WorkMode.usb);
+  });
+
+  testWidgets('C-08 设备上切换工作模式：开关跟着变', (tester) async {
+    late MockDeviceService service;
+    await tester.pumpWidget(_app(device: () => service = MockDeviceService()));
+    service.switchWorkModeOnDevice(WorkMode.bluetooth);
+    await tester.pump();
+    expect(tester.widget<WorkModeSwitch>(find.byType(WorkModeSwitch)).value, WorkMode.bluetooth);
+  });
+
+  testWidgets('D-03 低电量：顶部横幅 + 卡片图标；关掉后不再弹，恢复正常后图标消失', (tester) async {
+    late MockDeviceService service;
+    await tester.pumpWidget(_app(device: () => service = MockDeviceService()));
+    expect(find.byType(LowBatteryBanner), findsNothing);
+    expect(find.byType(LowBatteryIcon), findsNothing);
+
+    service.setLowBatteryOnDevice(true);
+    await tester.pump();
+    expect(find.text('设备电量低，请及时充电'), findsOneWidget);
+    expect(find.byType(LowBatteryIcon), findsOneWidget);
+    // 横幅在设备卡片上方。
+    expect(tester.getTopLeft(find.byType(LowBatteryBanner)).dy,
+        lessThan(tester.getTopLeft(find.text('FORMS')).dy));
+
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pump();
+    expect(find.byType(LowBatteryBanner), findsNothing);
+    expect(find.byType(LowBatteryIcon), findsOneWidget);
+
+    service.setLowBatteryOnDevice(false);
+    await tester.pump();
+    expect(find.byType(LowBatteryIcon), findsNothing);
+    service.setLowBatteryOnDevice(true);
+    await tester.pump();
+    expect(find.byType(LowBatteryBanner), findsNothing, reason: '同一次连接只弹一次');
+    expect(find.byType(LowBatteryIcon), findsOneWidget);
   });
 
   testWidgets('静音开关以 Service 回传为准（延迟 100ms）', (tester) async {

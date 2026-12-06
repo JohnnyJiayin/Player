@@ -4,6 +4,7 @@
 import 'package:bt_remote/app.dart';
 import 'package:bt_remote/ble/ble_central.dart';
 import 'package:bt_remote/ble/simulated_ble_central.dart';
+import 'package:bt_remote/models/gain.dart';
 import 'package:bt_remote/models/output_mode.dart';
 import 'package:bt_remote/protocol/messages.dart';
 import 'package:bt_remote/protocol/simulated_dsp.dart';
@@ -61,7 +62,7 @@ void main() {
       ..add(SimulatedPeripheral(
         id: a,
         dsp: SimulatedDsp(
-          initial: const DeviceStatus(outputMode: OutputMode.high, volume: 64, isMuted: false),
+          initial: const DeviceStatus(gain: Gain.high, volume: 64, isMuted: false),
         ),
       ))
       ..add(SimulatedPeripheral(id: 'F4:4E:FD:12:34:56', name: 'BT05'));
@@ -173,7 +174,8 @@ void main() {
       ..add(SimulatedPeripheral(
         id: b,
         dsp: SimulatedDsp(
-          initial: const DeviceStatus(outputMode: OutputMode.lineOut, volume: 16, isMuted: true),
+          initial: const DeviceStatus(
+              gain: Gain.low, isLineOut: true, volume: 16, isMuted: true),
         ),
       ));
     await launch(tester, history: history);

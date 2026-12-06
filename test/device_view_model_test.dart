@@ -2,8 +2,9 @@ import 'dart:async';
 
 import 'package:bt_remote/models/device.dart';
 import 'package:bt_remote/models/device_state.dart';
+import 'package:bt_remote/models/gain.dart';
 import 'package:bt_remote/models/output_mode.dart';
-import 'package:bt_remote/models/output_target.dart';
+import 'package:bt_remote/models/work_mode.dart';
 import 'package:bt_remote/services/device_service.dart';
 import 'package:bt_remote/services/mock_device_service.dart';
 import 'package:bt_remote/viewmodels/device_view_model.dart';
@@ -11,29 +12,44 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// 只记录调用、不自动回传的假 Service。
 class _RecordingDeviceService implements DeviceService {
+  _RecordingDeviceService({this.state = const DeviceState.initial()});
+
   final volumeCalls = <int>[];
-  final outputTargetCalls = <OutputTarget>[];
+  final outputModeCalls = <OutputMode>[];
+  final workModeCalls = <WorkMode>[];
   final _state = StreamController<DeviceState>.broadcast();
+  final _devices = StreamController<List<Device>>.broadcast();
+  final _current = StreamController<Device?>.broadcast();
 
   void push(DeviceState s) => _state.add(s);
 
+  /// 当前设备 a 上线 / 下线（相当于 Service 推送设备列表和当前设备）。
+  void setOnline(bool online) {
+    devices = [
+      Device(id: 'a', name: 'A', isOnline: online),
+      devices[1],
+    ];
+    _devices.add(devices);
+    _current.add(devices.first);
+  }
+
   @override
-  List<Device> get devices => const [
-        Device(id: 'a', name: 'A', isOnline: true),
-        Device(id: 'b', name: 'B', isOnline: false),
-      ];
+  List<Device> devices = const [
+    Device(id: 'a', name: 'A', isOnline: true),
+    Device(id: 'b', name: 'B', isOnline: false),
+  ];
 
   @override
   Device? get currentDevice => devices.first;
 
   @override
-  DeviceState get state => const DeviceState.initial();
+  final DeviceState state;
 
   @override
-  Stream<List<Device>> get devicesStream => const Stream.empty();
+  Stream<List<Device>> get devicesStream => _devices.stream;
 
   @override
-  Stream<Device?> get currentDeviceStream => const Stream.empty();
+  Stream<Device?> get currentDeviceStream => _current.stream;
 
   @override
   Stream<DeviceState> get stateStream => _state.stream;
@@ -54,7 +70,10 @@ class _RecordingDeviceService implements DeviceService {
   Future<void> selectDevice(String deviceId) async {}
 
   @override
-  Future<void> setOutputMode(OutputMode mode) async {}
+  Future<void> setOutputMode(OutputMode mode) async => outputModeCalls.add(mode);
+
+  @override
+  Future<void> setLoMode(bool lineOut) async {}
 
   @override
   Future<void> renameDevice(String deviceId, String? localName) async {}
@@ -66,10 +85,14 @@ class _RecordingDeviceService implements DeviceService {
   Future<void> setVolume(int volume) async => volumeCalls.add(volume);
 
   @override
-  Future<void> setOutputTarget(OutputTarget target) async => outputTargetCalls.add(target);
+  Future<void> setWorkMode(WorkMode mode) async => workModeCalls.add(mode);
 
   @override
-  void dispose() => _state.close();
+  void dispose() {
+    _state.close();
+    _devices.close();
+    _current.close();
+  }
 }
 
 void main() {
@@ -94,7 +117,7 @@ void main() {
     vm.onVolumeChangeEnd(72);
     expect(service.volumeCalls, [52, 60, 72]);
 
-    service.push(const DeviceState(outputMode: OutputMode.mid, volume: 72, isMuted: false));
+    service.push(const DeviceState(gain: Gain.mid, volume: 72, isMuted: false));
     await tester.pump();
     expect(vm.volume, 72);
     expect(vm.sliderVolume, 72);
@@ -176,11 +199,11 @@ void main() {
     service.dispose();
   });
 
-  testWidgets('LO 输出：音量固定显示 100，不能调，也不下发 SET_VOLUME；切回后显示设备原来的音量',
+  testWidgets('LO 模式：音量固定显示 100，不能调，也不下发 SET_VOLUME；切回后显示设备原来的音量',
       (tester) async {
     final service = _RecordingDeviceService();
     final vm = DeviceViewModel(service);
-    const lo = DeviceState(outputMode: OutputMode.lineOut, volume: 30, isMuted: false);
+    const lo = DeviceState(gain: Gain.high, isLineOut: true, volume: 30, isMuted: false);
 
     // 拖到一半时设备切到了 LO：这次拖动作废。
     vm.onVolumeChangeStart(50);
@@ -188,6 +211,7 @@ void main() {
     expect(service.volumeCalls, [60]);
     service.push(lo);
     await tester.pump();
+    expect(vm.outputMode, OutputMode.lineOut, reason: 'LO 模式下旋钮在 LO 档');
     expect(vm.isVolumeFixed, isTrue);
     expect(vm.canAdjustVolume, isFalse);
     expect(vm.volume, 100);
@@ -206,8 +230,9 @@ void main() {
     expect(vm.sliderVolume, 100);
 
     // 切回增益档：显示设备里原来的音量，又能调了。
-    service.push(lo.copyWith(outputMode: OutputMode.high));
+    service.push(lo.copyWith(isLineOut: false));
     await tester.pump();
+    expect(vm.outputMode, OutputMode.high);
     expect(vm.isVolumeFixed, isFalse);
     expect(vm.volume, 30);
     expect(vm.sliderVolume, 30);
@@ -228,23 +253,124 @@ void main() {
     service.dispose();
   });
 
-  test('切换输出方式（USB / 蓝牙）：下发给设备，界面等回传', () async {
+  test('C-08 切换工作模式（蓝牙 / USB）：下发给设备，界面等回传', () async {
     final service = _RecordingDeviceService();
     final vm = DeviceViewModel(service);
 
-    expect(vm.outputTarget, OutputTarget.usb);
-    vm.setOutputTarget(OutputTarget.bluetooth);
-    expect(service.outputTargetCalls, [OutputTarget.bluetooth]);
-    expect(vm.outputTarget, OutputTarget.usb, reason: '设备还没回传');
+    expect(vm.workMode, WorkMode.usb);
+    vm.setWorkMode(WorkMode.bluetooth);
+    expect(service.workModeCalls, [WorkMode.bluetooth]);
+    expect(vm.workMode, WorkMode.usb, reason: '设备还没回传');
 
-    service.push(const DeviceState.initial().copyWith(outputTarget: OutputTarget.bluetooth));
+    service.push(const DeviceState.initial().copyWith(workMode: WorkMode.bluetooth));
     await Future<void>.delayed(Duration.zero);
-    expect(vm.outputTarget, OutputTarget.bluetooth);
+    expect(vm.workMode, WorkMode.bluetooth);
 
-    vm.setOutputTarget(OutputTarget.bluetooth);
-    expect(service.outputTargetCalls, hasLength(1), reason: '和当前一样时不发');
+    vm.setWorkMode(WorkMode.bluetooth);
+    expect(service.workModeCalls, hasLength(1), reason: '和当前一样时不发');
+
+    // 设备上按键切回 USB：App 同步。
+    service.push(const DeviceState.initial());
+    await Future<void>.delayed(Duration.zero);
+    expect(vm.workMode, WorkMode.usb);
 
     vm.dispose();
     service.dispose();
+  });
+
+  test('旋钮档位：LO 模式下在 LO 档，否则在 gain 的档位；转旋钮交给 Service', () async {
+    final service = _RecordingDeviceService();
+    final vm = DeviceViewModel(service);
+    expect(vm.outputMode, OutputMode.mid);
+
+    service.push(const DeviceState(gain: Gain.low, isLineOut: true, volume: 50, isMuted: false));
+    await Future<void>.delayed(Duration.zero);
+    expect(vm.outputMode, OutputMode.lineOut);
+
+    vm.setOutputMode(OutputMode.high);
+    expect(service.outputModeCalls, [OutputMode.high]);
+    vm.dispose();
+    service.dispose();
+  });
+
+  group('D-03 低电量', () {
+    const low = DeviceState(gain: Gain.mid, volume: 50, isMuted: false, isLowBattery: true);
+
+    test('设备报低电量：卡片图标 + 顶部横幅；恢复正常后图标和横幅都消失', () async {
+      final service = _RecordingDeviceService();
+      final vm = DeviceViewModel(service);
+      expect(vm.isLowBattery, isFalse);
+      expect(vm.showLowBatteryBanner, isFalse);
+
+      service.push(low);
+      await Future<void>.delayed(Duration.zero);
+      expect(vm.isLowBattery, isTrue);
+      expect(vm.showLowBatteryBanner, isTrue);
+      expect(DeviceViewModel.lowBatteryMessage, '设备电量低，请及时充电');
+
+      service.push(low.copyWith(isLowBattery: false));
+      await Future<void>.delayed(Duration.zero);
+      expect(vm.isLowBattery, isFalse);
+      expect(vm.showLowBatteryBanner, isFalse);
+      vm.dispose();
+      service.dispose();
+    });
+
+    test('同一次连接只弹一次横幅：关掉、恢复后再报低电量都不再弹，图标照常显示', () async {
+      final service = _RecordingDeviceService();
+      final vm = DeviceViewModel(service);
+
+      service.push(low);
+      await Future<void>.delayed(Duration.zero);
+      expect(vm.showLowBatteryBanner, isTrue);
+      vm.dismissLowBatteryBanner();
+      expect(vm.showLowBatteryBanner, isFalse);
+
+      // 设备又上报了一次（例如按了音量键），仍是低电量：不再弹。
+      service.push(low.copyWith(volume: 60));
+      await Future<void>.delayed(Duration.zero);
+      expect(vm.showLowBatteryBanner, isFalse);
+      expect(vm.isLowBattery, isTrue);
+
+      // 恢复正常后又变成低电量：同一次连接，不再弹；图标重新出现。
+      service.push(low.copyWith(isLowBattery: false));
+      await Future<void>.delayed(Duration.zero);
+      service.push(low);
+      await Future<void>.delayed(Duration.zero);
+      expect(vm.showLowBatteryBanner, isFalse);
+      expect(vm.isLowBattery, isTrue);
+      vm.dispose();
+      service.dispose();
+    });
+
+    test('断开重连后再报低电量：横幅再弹一次；离线时不显示图标', () async {
+      final service = _RecordingDeviceService();
+      final vm = DeviceViewModel(service);
+      service.push(low);
+      await Future<void>.delayed(Duration.zero);
+      vm.dismissLowBatteryBanner();
+
+      service.setOnline(false);
+      await Future<void>.delayed(Duration.zero);
+      expect(vm.isLowBattery, isFalse, reason: '离线时电量未知');
+      expect(vm.showLowBatteryBanner, isFalse);
+
+      service.setOnline(true);
+      service.push(low);
+      await Future<void>.delayed(Duration.zero);
+      expect(vm.isLowBattery, isTrue);
+      expect(vm.showLowBatteryBanner, isTrue);
+      vm.dispose();
+      service.dispose();
+    });
+
+    test('启动时设备已经是低电量：直接弹横幅', () {
+      final service = _RecordingDeviceService(state: low);
+      final vm = DeviceViewModel(service);
+      expect(vm.isLowBattery, isTrue);
+      expect(vm.showLowBatteryBanner, isTrue);
+      vm.dispose();
+      service.dispose();
+    });
   });
 }

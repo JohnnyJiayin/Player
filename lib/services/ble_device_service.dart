@@ -7,8 +7,9 @@ import '../ble/ble_protocol_transport.dart';
 import '../ble/ble_uuids.dart';
 import '../models/device.dart';
 import '../models/device_state.dart';
+import '../models/gain.dart';
 import '../models/output_mode.dart';
-import '../models/output_target.dart';
+import '../models/work_mode.dart';
 import '../protocol/messages.dart';
 import '../protocol/protocol_client.dart';
 import '../protocol/protocol_constants.dart';
@@ -24,7 +25,7 @@ import 'device_service.dart';
 /// 2. 当前设备不在线时，后台扫描名称为 FORMS 的设备，到 [scanTimeout] 停止；全程没有扫描页
 /// 3. 找到的设备逐台连接并握手：GET_DEVICE_INFO 确认型号，再 GET_STATE 读状态（C-01）
 ///    - 型号不对、没有透传服务：不是我方设备，不显示，这次运行期间不再尝试（N-06）
-///    - GET_DEVICE_INFO 没应答 / 协议版本不支持 / 固件太旧：显示为“需要升级固件”（D-08）
+///    - GET_DEVICE_INFO 没应答 / 协议版本不支持：显示为“需要升级固件”（D-08）。设备没有固件版本号，不按版本判断
 ///
 /// App 在前台时每 [retryInterval] 再找一轮，所以设备连上后不用手动刷新（D-02），
 /// 断开后重新连上也能自动恢复控制（N-03）；[suspend] 之后停止，[refresh] 恢复。
@@ -33,8 +34,8 @@ import 'device_service.dart';
 /// 确认过的设备写入 [DeviceHistoryStore]，下次启动时作为离线设备显示（D-06）。
 ///
 /// **控制（C-02 ~ C-06）**：指令成功后用应答里的值更新状态；2 秒没应答或设备拒绝时
-/// 把设备当前值重新推给界面，再抛 [DeviceCommandException]。设备上的操作（NOTIFY_STATE）随时更新状态。
-/// 输出方式 USB / 蓝牙在 GET_STATE / NOTIFY_STATE 的第 4 个字节；旧固件只报 3 个字节时沿用上次已知的值。
+/// 把设备当前值重新推给界面，再抛 [DeviceCommandException]。设备上的操作和低电量变化（NOTIFY_STATE）随时更新状态。
+/// 增益旋钮的 L/M/H/LO 四档按 C-02 的规则拆成 SET_LO_MODE / SET_GAIN（[setOutputMode]）。
 /// 音量在这里换算：界面 0–100 ↔ 硬件 0–64（`volume_scale.dart`）。
 class BleDeviceService implements DeviceService {
   BleDeviceService({
@@ -44,7 +45,6 @@ class BleDeviceService implements DeviceService {
     DateTime Function()? clock,
     BleServiceIds? ids,
     this.deviceName = Protocol.deviceName,
-    this.minFirmware,
     this.scanTimeout = const Duration(seconds: 10),
     this.retryInterval = const Duration(seconds: 2),
     this.commandTimeout = Protocol.responseTimeout,
@@ -67,9 +67,6 @@ class BleDeviceService implements DeviceService {
 
   /// 我方设备的蓝牙名称（比较时不区分大小写）。
   final String deviceName;
-
-  /// 低于这个版本的固件当作需要升级（D-08）。最低版本还没定，默认不限制。
-  final FirmwareVersion? minFirmware;
 
   /// 一次后台扫描最长多久（#74）。
   final Duration scanTimeout;
@@ -143,7 +140,7 @@ class BleDeviceService implements DeviceService {
   @override
   Stream<BluetoothStatus> get bluetoothStatusStream => _bluetoothController.stream;
 
-  /// 设备信息（型号、固件版本）；没握手成功过的设备为 null。给 U-06 用。
+  /// 设备信息（协议版本、型号）；没握手成功过的设备为 null。给 U-06 用。
   DeviceInfo? deviceInfoOf(String deviceId) => _entries[deviceId]?.info;
 
   // ---------------------------------------------------------------- 找设备
@@ -270,17 +267,17 @@ class BleDeviceService implements DeviceService {
         connectTimeout: connectTimeout,
       );
       client = ProtocolClient(transport, timeout: commandTimeout);
-      final result = await client.handshake(minFirmware: minFirmware);
+      final result = await client.handshake();
       if (_disposed || !transport.isConnected) return;
       switch (result) {
         case HandshakeOk(:final info, :final status):
           _goOnline(found, transport, client: client, info: info, status: status);
           keep = true;
-        case HandshakeNeedsFirmwareUpdate(:final info):
+        case HandshakeNeedsFirmwareUpdate():
           // 不能控制的设备用不上协议客户端，只留着连接，好知道它什么时候断开。
           unawaited(client.close());
           client = null;
-          _goOnline(found, transport, info: info, problem: DeviceProblem.firmwareUpdateRequired);
+          _goOnline(found, transport, problem: DeviceProblem.firmwareUpdateRequired);
           keep = true;
         case HandshakeNeedsAppUpdate(:final info):
           unawaited(client.close());
@@ -453,10 +450,28 @@ class BleDeviceService implements DeviceService {
 
   // ---------------------------------------------------------------- 控制
 
+  /// C-02：转到 LO 发 SET_LO_MODE(01)；转到 L/M/H 时，LO 模式下先发 SET_LO_MODE(00)，成功后再发 SET_GAIN。
+  /// 两条指令都发给调用时的那台设备；第一条失败就不发第二条。
   @override
-  Future<void> setOutputMode(OutputMode mode) => _command<OutputMode>(
-        (client) => client.setOutputMode(mode),
-        (state, actual) => state.copyWith(outputMode: actual),
+  Future<void> setOutputMode(OutputMode mode) async {
+    final id = _currentId;
+    final gain = mode.gain;
+    if (gain == null) return _setLoMode(true, deviceId: id);
+    if (id != null && _stateOf(id).isLineOut) await _setLoMode(false, deviceId: id);
+    await _command<Gain>(
+      (client) => client.setGain(gain),
+      (state, actual) => state.copyWith(gain: actual),
+      deviceId: id,
+    );
+  }
+
+  @override
+  Future<void> setLoMode(bool lineOut) => _setLoMode(lineOut);
+
+  Future<void> _setLoMode(bool lineOut, {String? deviceId}) => _command<bool>(
+        (client) => client.setLoMode(lineOut),
+        (state, actual) => state.copyWith(isLineOut: actual),
+        deviceId: deviceId,
       );
 
   @override
@@ -479,18 +494,19 @@ class BleDeviceService implements DeviceService {
       );
 
   @override
-  Future<void> setOutputTarget(OutputTarget target) => _command<OutputTarget>(
-        (client) => client.setOutputTarget(target),
-        (state, actual) => state.copyWith(outputTarget: actual),
+  Future<void> setWorkMode(WorkMode mode) => _command<WorkMode>(
+        (client) => client.setWorkMode(mode),
+        (state, actual) => state.copyWith(workMode: actual),
       );
 
-  /// 给当前设备发一条设置指令。改的是发起调用时的那台设备，不受等待期间切换设备的影响。
+  /// 给当前设备（或 [deviceId]）发一条设置指令。改的是发起调用时的那台设备，不受等待期间切换设备的影响。
   Future<void> _command<T>(
     Future<T> Function(ProtocolClient client) send,
     DeviceState Function(DeviceState state, T actual) apply, {
     DeviceState Function(DeviceState state, T current)? onRejected,
+    String? deviceId,
   }) async {
-    final id = _currentId;
+    final id = deviceId ?? _currentId;
     final entry = _entries[id];
     final client = entry?.client;
     if (id == null || entry == null || client == null || !entry.device.canControl) {
@@ -537,15 +553,16 @@ class BleDeviceService implements DeviceService {
   }
 
   /// 协议里的状态 → 界面状态。音量换算后和界面当前值对应同一个硬件音量时，保留界面的值。
-  /// 旧固件不报输出方式时，沿用 [previous] 的（没有就是 USB）。
   static DeviceState _toUiState(DeviceStatus status, {DeviceState? previous}) => DeviceState(
-        outputMode: status.outputMode,
+        gain: status.gain,
+        isLineOut: status.isLineOut,
         volume: uiForDeviceVolume(
           status.volume,
           currentUi: previous?.volume ?? deviceToUi(status.volume),
         ),
         isMuted: status.isMuted,
-        outputTarget: status.outputTarget ?? previous?.outputTarget ?? OutputTarget.usb,
+        workMode: status.workMode,
+        isLowBattery: status.isLowBattery,
       );
 
   DeviceState _stateOf(String id) => _entries[id]?.state ?? const DeviceState.initial();
