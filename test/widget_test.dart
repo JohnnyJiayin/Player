@@ -42,19 +42,19 @@ void main() {
     expect(find.text('蓝牙'), findsOneWidget);
   });
 
-  testWidgets('C-08 工作模式开关：“蓝牙 | USB”，放在静音开关旁边，以 Service 回传为准（延迟 100ms）',
+  testWidgets('C-08 工作模式开关：“蓝牙 | USB”，在旋钮上方，以 Service 回传为准（延迟 100ms）',
       (tester) async {
     await tester.pumpWidget(_app());
 
     WorkMode mode() => tester.widget<WorkModeSwitch>(find.byType(WorkModeSwitch)).value;
     expect(mode(), WorkMode.usb);
 
-    // 蓝牙在左、USB 在右；和静音开关在同一行。
+    // 蓝牙在左、USB 在右；整个开关在旋钮上方（sprint-2 时 USB / 蓝牙按钮的位置）。
     final bt = tester.getCenter(find.text('蓝牙'));
     final usb = tester.getCenter(find.text('USB'));
     expect(bt.dx, lessThan(usb.dx));
-    final mute = tester.getCenter(find.byType(MuteSwitch));
-    expect((tester.getCenter(find.byType(WorkModeSwitch)).dy - mute.dy).abs(), lessThan(1));
+    expect(tester.getRect(find.byType(WorkModeSwitch)).bottom,
+        lessThanOrEqualTo(tester.getRect(find.byType(GainKnob)).top));
 
     await tester.tap(find.text('蓝牙'));
     await tester.pump();
