@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../models/output_mode.dart';
+import '../models/output_target.dart';
 import 'protocol_constants.dart';
 
 /// 各条指令的数据部分（第 5、6 节）和 App 模型之间的转换。
@@ -27,6 +28,27 @@ abstract final class OutputModeCodec {
         0x03 => OutputMode.lineOut,
         _ => throw FormatException('未知的输出模式编码', code),
       };
+}
+
+/// 输出方式编码：00 = USB，01 = 蓝牙（SET_OUTPUT，以及 GET_STATE / NOTIFY_STATE 的第 4 个字段）。
+/// 显式映射，不依赖 [OutputTarget] 的声明顺序。
+abstract final class OutputTargetCodec {
+  static int encode(OutputTarget target) => switch (target) {
+        OutputTarget.usb => 0x00,
+        OutputTarget.bluetooth => 0x01,
+      };
+
+  static OutputTarget decode(int code) => switch (code) {
+        0x00 => OutputTarget.usb,
+        0x01 => OutputTarget.bluetooth,
+        _ => throw FormatException('未知的输出方式编码', code),
+      };
+
+  /// SET_OUTPUT 应答去掉状态码之后：1 字节，切换后的实际输出方式。
+  static OutputTarget decodeData(List<int> data) {
+    _expectLength(data, 1, 'SET_OUTPUT');
+    return decode(data[0]);
+  }
 }
 
 /// 音量 0–64（`00`–`40`），就是硬件内部音量；超出时设备回状态码 01（5.4）。
@@ -129,10 +151,11 @@ class DeviceInfo {
 
 // ---------------------------------------------------------------- 5.2 GET_STATE
 
-/// 协议里的控制状态：gain（输出模式）、volume（硬件音量 0–64）、mute。
+/// 协议里的控制状态：gain（输出模式）、volume（硬件音量 0–64）、mute，以及 output（输出方式）。
 ///
-/// GET_STATE 应答去掉状态码之后（5.2，应答共 4 字节：status、gain、volume、mute）
-/// 和 NOTIFY_STATE 上报（6.1）都是这 3 个字段。
+/// GET_STATE 应答去掉状态码之后（5.2）和 NOTIFY_STATE 上报（6.1）是同样的字段：
+/// - 新固件 4 字节：gain、volume、mute、output
+/// - 旧固件 3 字节：没有 output，[outputTarget] 为 null（App 沿用上次已知的值）
 /// 界面用的是 0–100 的 `DeviceState`，由 Service 用 `volume_scale.dart` 换算，这里不转。
 @immutable
 class DeviceStatus {
@@ -140,6 +163,7 @@ class DeviceStatus {
     required this.outputMode,
     required this.volume,
     required this.isMuted,
+    this.outputTarget,
   });
 
   final OutputMode outputMode;
@@ -148,39 +172,57 @@ class DeviceStatus {
   final int volume;
   final bool isMuted;
 
-  DeviceStatus copyWith({OutputMode? outputMode, int? volume, bool? isMuted}) {
+  /// 输出方式；旧固件不报这个字段时为 null。
+  final OutputTarget? outputTarget;
+
+  DeviceStatus copyWith({
+    OutputMode? outputMode,
+    int? volume,
+    bool? isMuted,
+    OutputTarget? outputTarget,
+  }) {
     return DeviceStatus(
       outputMode: outputMode ?? this.outputMode,
       volume: volume ?? this.volume,
       isMuted: isMuted ?? this.isMuted,
+      outputTarget: outputTarget ?? this.outputTarget,
     );
   }
 
   static DeviceStatus decode(List<int> data) {
-    _expectLength(data, 3, 'GET_STATE / NOTIFY_STATE');
+    if (data.length != 3 && data.length != 4) {
+      throw FormatException('GET_STATE / NOTIFY_STATE 的数据应为 3 或 4 字节，实际 ${data.length} 字节');
+    }
     return DeviceStatus(
       outputMode: OutputModeCodec.decode(data[0]),
       volume: _volume(data[1]),
       isMuted: _flag(data[2], 'mute'),
+      outputTarget: data.length == 4 ? OutputTargetCodec.decode(data[3]) : null,
     );
   }
 
-  List<int> encode() =>
-      [OutputModeCodec.encode(outputMode), volume, isMuted ? 1 : 0];
+  /// [outputTarget] 为 null 时编成旧固件的 3 字节格式。
+  List<int> encode() => [
+        OutputModeCodec.encode(outputMode),
+        volume,
+        isMuted ? 1 : 0,
+        if (outputTarget case final t?) OutputTargetCodec.encode(t),
+      ];
 
   @override
   bool operator ==(Object other) =>
       other is DeviceStatus &&
       other.outputMode == outputMode &&
       other.volume == volume &&
-      other.isMuted == isMuted;
+      other.isMuted == isMuted &&
+      other.outputTarget == outputTarget;
 
   @override
-  int get hashCode => Object.hash(outputMode, volume, isMuted);
+  int get hashCode => Object.hash(outputMode, volume, isMuted, outputTarget);
 
   @override
-  String toString() =>
-      'DeviceStatus(mode: ${outputMode.label}, level: $volume, muted: $isMuted)';
+  String toString() => 'DeviceStatus(mode: ${outputMode.label}, level: $volume, '
+      'muted: $isMuted, output: ${outputTarget?.name ?? '-'})';
 }
 
 // ---------------------------------------------------------------- 5.3 SET_GAIN
@@ -212,7 +254,7 @@ abstract final class MuteCodec {
 
 // ---------------------------------------------------------------- 6 主动上报
 
-/// 设备主动上报的内容（第 6 节）。v0.2 只有 NOTIFY_STATE 一种。
+/// 设备主动上报的内容（第 6 节）。只有 NOTIFY_STATE 一种，输出方式也在里面。
 sealed class DeviceNotification {
   const DeviceNotification();
 
@@ -223,7 +265,7 @@ sealed class DeviceNotification {
       };
 }
 
-/// 6.1 NOTIFY_STATE：设备上的物理按键改变了输出模式、音量或静音。
+/// 6.1 NOTIFY_STATE：设备上改变了输出模式、音量、静音或输出方式（USB / 蓝牙）。
 class StateChanged extends DeviceNotification {
   const StateChanged(this.status);
 

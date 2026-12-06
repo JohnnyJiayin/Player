@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../ble/simulated_ble_central.dart';
 import '../models/output_mode.dart';
+import '../models/output_target.dart';
 import '../theme/app_theme.dart';
 
 /// 模拟器面板：只在用模拟设备运行时（`--dart-define=DEVICE=sim`）能打开，
@@ -79,7 +80,7 @@ class _SimulatorPanelState extends State<_SimulatorPanel> {
           Text('${p.name}  ${p.id}', style: textTheme.bodyLarge),
           const SizedBox(height: 2),
           Text(
-            '$kind · $where · ${status.outputMode.label} / 硬件音量 ${status.volume}'
+            '$kind · $where · ${dsp.outputTarget.label} · ${status.outputMode.label} / 硬件音量 ${status.volume}'
             '${status.isMuted ? ' / 静音' : ''}',
             style: textTheme.bodySmall?.copyWith(color: AppColors.textSecondary),
           ),
@@ -104,6 +105,12 @@ class _SimulatorPanelState extends State<_SimulatorPanel> {
                     outputMode: OutputMode
                         .values[(status.outputMode.index + 1) % OutputMode.values.length],
                   ),
+                ),
+                _action(
+                  '切换 USB / 蓝牙',
+                  () => dsp.switchOutput(dsp.outputTarget == OutputTarget.usb
+                      ? OutputTarget.bluetooth
+                      : OutputTarget.usb),
                 ),
                 _action('下一条指令不应答', () => dsp.dropReplies()),
               ],

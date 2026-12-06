@@ -16,6 +16,7 @@ import '../widgets/firmware_notice.dart';
 import '../widgets/gain_knob.dart';
 import '../widgets/mute_switch.dart';
 import '../widgets/offline_guard.dart';
+import '../widgets/output_target_switch.dart';
 import '../widgets/volume_panel.dart';
 import 'device_list_sheet.dart';
 import 'simulator_panel.dart';
@@ -27,6 +28,17 @@ class HomePage extends StatelessWidget {
 
   static final List<String> _gainLabels = [
     for (final m in OutputMode.values) m.label,
+  ];
+
+  /// 各档指示灯和指示线的颜色，顺序和 [_gainLabels] 一致。
+  static final List<Color> _gainColors = [
+    for (final m in OutputMode.values)
+      switch (m) {
+        OutputMode.low => AppColors.modeLow,
+        OutputMode.mid => AppColors.modeMid,
+        OutputMode.high => AppColors.modeHigh,
+        OutputMode.lineOut => AppColors.modeLineOut,
+      },
   ];
 
   @override
@@ -96,11 +108,23 @@ class HomePage extends StatelessWidget {
     );
   }
 
-  /// 增益旋钮、静音、音量。设备离线时全部置灰，点击提示“设备已离线”（C-07）。
+  /// 输出方式（USB / 蓝牙）、增益旋钮、静音、音量。
+  /// 设备离线时全部置灰，点击提示“设备已离线”（C-07）。
+  /// LO 输出时音量固定 100，刻度窗变暗、不能拖。
   List<Widget> _controls(DeviceViewModel vm) {
     final offline = !vm.canControl;
     return [
-      _SectionLabel(text: '增益', enabled: !offline),
+      OfflineGuard(
+        isOffline: offline,
+        child: _Dimmed(
+          dimmed: offline,
+          child: OutputTargetSwitch(
+            value: vm.outputTarget,
+            enabled: !offline,
+            onChanged: vm.setOutputTarget,
+          ),
+        ),
+      ),
       // 旋钮占据剩余空间，按可用宽高取较小值，保证小屏也放得下，无需滚动
       // （滚动视图会和旋钮的拖动手势抢手势）。
       Expanded(
@@ -116,6 +140,7 @@ class HomePage extends StatelessWidget {
                 child: GainKnob(
                   size: size,
                   labels: _gainLabels,
+                  indicatorColors: _gainColors,
                   selectedIndex: vm.outputMode.index,
                   enabled: !offline,
                   onChanged: (i) => vm.setOutputMode(OutputMode.values[i]),
@@ -145,6 +170,7 @@ class HomePage extends StatelessWidget {
             value: vm.volume,
             dialValue: vm.sliderVolume,
             isMuted: vm.isMuted,
+            isFixed: vm.isVolumeFixed,
             enabled: !offline,
             onChangeStart: (v) => vm.onVolumeChangeStart(v.toDouble()),
             onChanged: (v) => vm.onVolumeChanged(v.toDouble()),
@@ -193,24 +219,6 @@ class _CommandFailureListenerState extends State<_CommandFailureListener> {
 
   @override
   Widget build(BuildContext context) => widget.child;
-}
-
-class _SectionLabel extends StatelessWidget {
-  const _SectionLabel({required this.text, required this.enabled});
-
-  final String text;
-  final bool enabled;
-
-  @override
-  Widget build(BuildContext context) {
-    return Text(
-      text,
-      style: Theme.of(context).textTheme.labelMedium?.copyWith(
-            color: enabled ? AppColors.textSecondary : AppColors.disabled,
-            letterSpacing: 4,
-          ),
-    );
-  }
 }
 
 /// 离线时整块降到 40% 不透明度。

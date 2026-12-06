@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import '../models/output_mode.dart';
+import '../models/output_target.dart';
 import 'frame.dart';
 import 'messages.dart';
 import 'protocol_constants.dart';
@@ -44,7 +45,8 @@ class ProtocolStatusException extends ProtocolException {
   final ProtocolStatus status;
   final int statusCode;
 
-  /// SET_GAIN → [OutputMode]，SET_VOLUME → int，SET_MUTE → bool，GET_STATE → [DeviceStatus]。
+  /// SET_GAIN → [OutputMode]，SET_VOLUME → int，SET_MUTE → bool，SET_OUTPUT → [OutputTarget]，
+  /// GET_STATE → [DeviceStatus]。
   final Object? current;
 
   @override
@@ -195,6 +197,11 @@ class ProtocolClient {
   /// 返回设备实际的静音状态。
   Future<bool> setMute(bool muted) =>
       _call(Cmd.setMute, [muted ? 1 : 0], MuteCodec.decode);
+
+  /// SET_OUTPUT：切换输出方式 USB / 蓝牙，返回切换后的实际输出方式。
+  /// 不影响增益、音量和静音（硬件方 2026-12-06 确认）。
+  Future<OutputTarget> setOutputTarget(OutputTarget target) => _call(
+      Cmd.setOutput, [OutputTargetCodec.encode(target)], OutputTargetCodec.decodeData);
 
   /// 关闭客户端：未完成的请求以 [ProtocolClosedException] 结束。不会关闭底层通道。
   Future<void> close() async {

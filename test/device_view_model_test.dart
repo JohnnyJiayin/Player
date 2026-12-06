@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:bt_remote/models/device.dart';
 import 'package:bt_remote/models/device_state.dart';
 import 'package:bt_remote/models/output_mode.dart';
+import 'package:bt_remote/models/output_target.dart';
 import 'package:bt_remote/services/device_service.dart';
 import 'package:bt_remote/services/mock_device_service.dart';
 import 'package:bt_remote/viewmodels/device_view_model.dart';
@@ -11,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 /// 只记录调用、不自动回传的假 Service。
 class _RecordingDeviceService implements DeviceService {
   final volumeCalls = <int>[];
+  final outputTargetCalls = <OutputTarget>[];
   final _state = StreamController<DeviceState>.broadcast();
 
   void push(DeviceState s) => _state.add(s);
@@ -62,6 +64,9 @@ class _RecordingDeviceService implements DeviceService {
 
   @override
   Future<void> setVolume(int volume) async => volumeCalls.add(volume);
+
+  @override
+  Future<void> setOutputTarget(OutputTarget target) async => outputTargetCalls.add(target);
 
   @override
   void dispose() => _state.close();
@@ -171,10 +176,74 @@ void main() {
     service.dispose();
   });
 
+  testWidgets('LO 输出：音量固定显示 100，不能调，也不下发 SET_VOLUME；切回后显示设备原来的音量',
+      (tester) async {
+    final service = _RecordingDeviceService();
+    final vm = DeviceViewModel(service);
+    const lo = DeviceState(outputMode: OutputMode.lineOut, volume: 30, isMuted: false);
+
+    // 拖到一半时设备切到了 LO：这次拖动作废。
+    vm.onVolumeChangeStart(50);
+    vm.onVolumeChanged(60);
+    expect(service.volumeCalls, [60]);
+    service.push(lo);
+    await tester.pump();
+    expect(vm.isVolumeFixed, isTrue);
+    expect(vm.canAdjustVolume, isFalse);
+    expect(vm.volume, 100);
+    expect(vm.sliderVolume, 100);
+    vm.onVolumeChanged(70);
+    vm.onVolumeChangeEnd(70);
+    await tester.pump(DeviceViewModel.volumeThrottle);
+
+    // LO 下点按、拖动都不起作用。
+    vm.onVolumeChangeStart(100);
+    vm.onVolumeChanged(40);
+    vm.onVolumeChangeEnd(40);
+    await tester.pump(const Duration(seconds: 1));
+    expect(service.volumeCalls, [60]);
+    expect(vm.volume, 100);
+    expect(vm.sliderVolume, 100);
+
+    // 切回增益档：显示设备里原来的音量，又能调了。
+    service.push(lo.copyWith(outputMode: OutputMode.high));
+    await tester.pump();
+    expect(vm.isVolumeFixed, isFalse);
+    expect(vm.volume, 30);
+    expect(vm.sliderVolume, 30);
+    vm.onVolumeChangeStart(30);
+    vm.onVolumeChangeEnd(45);
+    expect(service.volumeCalls, [60, 45]);
+    await tester.pump(const Duration(seconds: 1));
+
+    vm.dispose();
+    service.dispose();
+  });
+
   test('设备列表在线在前、离线在后', () {
     final service = _RecordingDeviceService();
     final vm = DeviceViewModel(service);
     expect(vm.devices.map((d) => d.isOnline), [true, false]);
+    vm.dispose();
+    service.dispose();
+  });
+
+  test('切换输出方式（USB / 蓝牙）：下发给设备，界面等回传', () async {
+    final service = _RecordingDeviceService();
+    final vm = DeviceViewModel(service);
+
+    expect(vm.outputTarget, OutputTarget.usb);
+    vm.setOutputTarget(OutputTarget.bluetooth);
+    expect(service.outputTargetCalls, [OutputTarget.bluetooth]);
+    expect(vm.outputTarget, OutputTarget.usb, reason: '设备还没回传');
+
+    service.push(const DeviceState.initial().copyWith(outputTarget: OutputTarget.bluetooth));
+    await Future<void>.delayed(Duration.zero);
+    expect(vm.outputTarget, OutputTarget.bluetooth);
+
+    vm.setOutputTarget(OutputTarget.bluetooth);
+    expect(service.outputTargetCalls, hasLength(1), reason: '和当前一样时不发');
+
     vm.dispose();
     service.dispose();
   });

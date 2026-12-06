@@ -1,9 +1,12 @@
 import 'package:bt_remote/app.dart';
+import 'package:bt_remote/models/output_target.dart';
 import 'package:bt_remote/services/mock_auth_service.dart';
 import 'package:bt_remote/services/mock_chat_service.dart';
 import 'package:bt_remote/services/mock_device_service.dart';
 import 'package:bt_remote/theme/app_theme.dart';
+import 'package:bt_remote/widgets/gain_knob.dart';
 import 'package:bt_remote/widgets/mute_switch.dart';
+import 'package:bt_remote/widgets/output_target_switch.dart';
 import 'package:bt_remote/widgets/radio_dial_volume.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -28,6 +31,27 @@ void main() {
     expect(find.text('LO'), findsOneWidget);
     expect(find.byType(RadioDialVolume), findsOneWidget);
     expect(find.text('50'), findsOneWidget);
+    expect(find.text('增益'), findsNothing);
+    expect(find.text('USB'), findsOneWidget);
+    expect(find.text('蓝牙'), findsOneWidget);
+  });
+
+  testWidgets('输出方式开关：USB / 蓝牙 切换，以 Service 回传为准（延迟 100ms）', (tester) async {
+    await tester.pumpWidget(_app());
+
+    OutputTarget target() =>
+        tester.widget<OutputTargetSwitch>(find.byType(OutputTargetSwitch)).value;
+    expect(target(), OutputTarget.usb);
+
+    await tester.tap(find.text('蓝牙'));
+    await tester.pump();
+    expect(target(), OutputTarget.usb, reason: '设备还没回传');
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(target(), OutputTarget.bluetooth);
+
+    await tester.tap(find.text('USB'));
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(target(), OutputTarget.usb);
   });
 
   testWidgets('静音开关以 Service 回传为准（延迟 100ms）', (tester) async {
@@ -98,6 +122,61 @@ void main() {
       DefaultTextStyle.of(tester.element(find.text('95'))).style.color,
       AppColors.volumeWarning,
     );
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('旋钮指示灯和指示线按档位分色：L 绿、M 黄、H 红、LO 白', (tester) async {
+    await tester.pumpWidget(_app());
+
+    dynamic knob() => tester
+        .widget<CustomPaint>(
+          find.descendant(of: find.byType(GainKnob), matching: find.byType(CustomPaint)),
+        )
+        .painter;
+
+    const expected = {
+      'L': AppColors.modeLow,
+      'M': AppColors.modeMid,
+      'H': AppColors.modeHigh,
+      'LO': AppColors.modeLineOut,
+    };
+    expect(AppColors.modeLow, const Color(0xFF4CAF50));
+    expect(AppColors.modeHigh, const Color(0xFFE53935));
+    expect(AppColors.modeLineOut, const Color(0xFFFFFFFF));
+
+    for (final MapEntry(key: label, value: color) in expected.entries) {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+      expect(knob().lampColor, color, reason: '$label 档指示灯');
+      expect(knob().indicatorColor, color, reason: '$label 档指示线');
+    }
+  });
+
+  testWidgets('LO 输出：音量固定 100，刻度窗不能拖；切回增益档恢复原来的音量', (tester) async {
+    await tester.pumpWidget(_app());
+    expect(find.text('50'), findsOneWidget);
+
+    await tester.tap(find.text('LO'));
+    await tester.pumpAndSettle();
+    expect(find.text('100'), findsNWidgets(1));
+    final dial = find.byType(RadioDialVolume);
+    expect(tester.widget<RadioDialVolume>(dial).value, 100);
+    expect(tester.widget<RadioDialVolume>(dial).enabled, isFalse);
+
+    final rect = tester.getRect(dial);
+    final ppu = RadioDialVolume.pixelsPerUnit(rect.width);
+    await tester.drag(dial, Offset(ppu * 30, 0), warnIfMissed: false);
+    await tester.tapAt(Offset(rect.left + rect.width * 0.3, rect.center.dy));
+    await tester.pumpAndSettle(const Duration(seconds: 1));
+    expect(tester.widget<RadioDialVolume>(dial).value, 100);
+
+    await tester.tap(find.text('H'));
+    await tester.pumpAndSettle();
+    expect(find.text('50'), findsOneWidget);
+    expect(tester.widget<RadioDialVolume>(dial).enabled, isTrue);
+    await tester.drag(dial, Offset(-ppu * 20, 0));
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(find.text('70'), findsOneWidget);
     await tester.pump(const Duration(seconds: 1));
   });
 

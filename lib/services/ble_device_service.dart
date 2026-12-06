@@ -8,6 +8,7 @@ import '../ble/ble_uuids.dart';
 import '../models/device.dart';
 import '../models/device_state.dart';
 import '../models/output_mode.dart';
+import '../models/output_target.dart';
 import '../protocol/messages.dart';
 import '../protocol/protocol_client.dart';
 import '../protocol/protocol_constants.dart';
@@ -32,7 +33,8 @@ import 'device_service.dart';
 /// 确认过的设备写入 [DeviceHistoryStore]，下次启动时作为离线设备显示（D-06）。
 ///
 /// **控制（C-02 ~ C-06）**：指令成功后用应答里的值更新状态；2 秒没应答或设备拒绝时
-/// 把设备当前值重新推给界面，再抛 [DeviceCommandException]。设备按键的上报（NOTIFY_STATE）随时更新状态。
+/// 把设备当前值重新推给界面，再抛 [DeviceCommandException]。设备上的操作（NOTIFY_STATE）随时更新状态。
+/// 输出方式 USB / 蓝牙在 GET_STATE / NOTIFY_STATE 的第 4 个字节；旧固件只报 3 个字节时沿用上次已知的值。
 /// 音量在这里换算：界面 0–100 ↔ 硬件 0–64（`volume_scale.dart`）。
 class BleDeviceService implements DeviceService {
   BleDeviceService({
@@ -476,6 +478,12 @@ class BleDeviceService implements DeviceService {
         (state, actual) => state.copyWith(isMuted: actual),
       );
 
+  @override
+  Future<void> setOutputTarget(OutputTarget target) => _command<OutputTarget>(
+        (client) => client.setOutputTarget(target),
+        (state, actual) => state.copyWith(outputTarget: actual),
+      );
+
   /// 给当前设备发一条设置指令。改的是发起调用时的那台设备，不受等待期间切换设备的影响。
   Future<void> _command<T>(
     Future<T> Function(ProtocolClient client) send,
@@ -529,6 +537,7 @@ class BleDeviceService implements DeviceService {
   }
 
   /// 协议里的状态 → 界面状态。音量换算后和界面当前值对应同一个硬件音量时，保留界面的值。
+  /// 旧固件不报输出方式时，沿用 [previous] 的（没有就是 USB）。
   static DeviceState _toUiState(DeviceStatus status, {DeviceState? previous}) => DeviceState(
         outputMode: status.outputMode,
         volume: uiForDeviceVolume(
@@ -536,6 +545,7 @@ class BleDeviceService implements DeviceService {
           currentUi: previous?.volume ?? deviceToUi(status.volume),
         ),
         isMuted: status.isMuted,
+        outputTarget: status.outputTarget ?? previous?.outputTarget ?? OutputTarget.usb,
       );
 
   DeviceState _stateOf(String id) => _entries[id]?.state ?? const DeviceState.initial();

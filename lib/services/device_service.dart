@@ -1,6 +1,7 @@
 import '../models/device.dart';
 import '../models/device_state.dart';
 import '../models/output_mode.dart';
+import '../models/output_target.dart';
 
 /// 设备离线时调用控制方法抛出。
 class DeviceOfflineException implements Exception {
@@ -81,7 +82,7 @@ abstract class DeviceService {
 
   /// 设置输出模式：增益 L / M / H 或 LO 输出（协议 SET_GAIN）。不改变音量。
   ///
-  /// 三个 set 方法共同的约定：当前设备离线（或需要升级固件）时抛 [DeviceOfflineException]；
+  /// 几个 set 方法共同的约定：当前设备离线（或需要升级固件）时抛 [DeviceOfflineException]；
   /// 设备没有执行成功时抛 [DeviceCommandException]（C-06）。
   Future<void> setOutputMode(OutputMode mode);
 
@@ -89,6 +90,9 @@ abstract class DeviceService {
   Future<void> setVolume(int volume);
 
   Future<void> setMuted(bool muted);
+
+  /// 切换输出方式 USB / 蓝牙（SET_OUTPUT）。不改变增益、音量、静音。
+  Future<void> setOutputTarget(OutputTarget target);
 
   /// 设置设备的本地名称（PRD D-10），只保存在本机；离线设备也可以改。
   /// [localName] 为 null 或空白时清除本地名称，恢复显示蓝牙名称。

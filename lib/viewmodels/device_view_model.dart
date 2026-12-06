@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../models/device.dart';
 import '../models/device_state.dart';
 import '../models/output_mode.dart';
+import '../models/output_target.dart';
 import '../protocol/volume_scale.dart';
 import '../services/device_service.dart';
 
@@ -88,14 +89,25 @@ class DeviceViewModel extends ChangeNotifier {
   OutputMode get outputMode => _state.outputMode;
   bool get isMuted => _state.isMuted;
 
-  /// 设备回传的音量，用来显示数值。
-  int get volume => _state.volume;
+  /// 输出方式（USB / 蓝牙），以设备回传为准。
+  OutputTarget get outputTarget => _state.outputTarget;
+
+  /// LO 输出时音量固定在 [lineOutVolume]，不能调：界面一律显示这个值，也不下发 SET_VOLUME。
+  /// 设备里存的音量不动，切回 L / M / H 后显示的还是原来的音量。
+  bool get isVolumeFixed => _state.outputMode == OutputMode.lineOut;
+
+  /// LO 输出时界面显示的音量。
+  static const lineOutVolume = DeviceState.maxVolume;
+
+  /// 用来显示的音量数值：设备回传的音量；LO 输出时固定为 [lineOutVolume]。
+  int get volume => isVolumeFixed ? lineOutVolume : _state.volume;
 
   /// 音量指针（滑块圆点 / 刻度窗指针）的位置。
-  int get sliderVolume => _pendingVolume ?? _state.volume;
+  int get sliderVolume =>
+      isVolumeFixed ? lineOutVolume : _pendingVolume ?? _state.volume;
 
-  /// 能控制且未静音时才能调音量。
-  bool get canAdjustVolume => canControl && !isMuted;
+  /// 能控制、未静音、且不是 LO 输出时才能调音量。
+  bool get canAdjustVolume => canControl && !isMuted && !isVolumeFixed;
 
   // ---------------------------------------------------------------- 设备
 
@@ -110,12 +122,18 @@ class DeviceViewModel extends ChangeNotifier {
   /// App 退到后台：停止查找设备。
   void suspend() => _service.suspend();
 
-  // ---------------------------------------------------------------- 增益 / 静音
+  // ---------------------------------------------------------------- 增益 / 静音 / 输出方式
 
   /// 旋钮四档 L / M / H / LO。
   void setOutputMode(OutputMode mode) {
     if (!canControl) return;
     _guard(_service.setOutputMode(mode));
+  }
+
+  /// 切换输出方式 USB / 蓝牙：下发 SET_OUTPUT，界面等设备回传后再变。
+  void setOutputTarget(OutputTarget target) {
+    if (!canControl || target == outputTarget) return;
+    _guard(_service.setOutputTarget(target));
   }
 
   void setMuted(bool muted) {
@@ -245,6 +263,8 @@ class DeviceViewModel extends ChangeNotifier {
 
   void _onState(DeviceState state) {
     _state = state;
+    // 切到 LO（App 里切或设备上按键切）时，手上还没做完的音量操作作废。
+    if (isVolumeFixed) _resetVolumeInteraction();
     if (!_isDraggingVolume && _pendingVolume == state.volume) {
       _pendingVolume = null;
       _pendingVolumeTimer?.cancel();

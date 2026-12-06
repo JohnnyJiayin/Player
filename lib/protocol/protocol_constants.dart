@@ -60,6 +60,12 @@ abstract final class Cmd {
   static const setMute = 0x12;
   static const notifyState = 0x40;
 
+  /// SET_OUTPUT：切换输出方式 USB / 蓝牙（2026-12-06 我方定稿，硬件方按此实现）。
+  ///
+  /// 只有这一条新指令。设备当前的输出方式放在 GET_STATE 应答和 NOTIFY_STATE 上报的第 4 个字节里，
+  /// 不另设上报指令；设备上切换输出方式时发 NOTIFY_STATE。
+  static const setOutput = 0x13;
+
   /// 设备收到无法解析的帧时回的错误帧（第 7.1 节）。
   static const error = 0xFF;
 
@@ -73,6 +79,7 @@ abstract final class Cmd {
         setGain => 'SET_GAIN',
         setVolume => 'SET_VOLUME',
         setMute => 'SET_MUTE',
+        setOutput => 'SET_OUTPUT',
         notifyState => 'NOTIFY_STATE',
         error => 'ERROR',
         _ when cmd & Protocol.responseFlag != 0 =>

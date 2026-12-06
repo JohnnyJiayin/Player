@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:bt_remote/widgets/gain_knob.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -16,5 +18,21 @@ void main() {
     expect(GainKnob.nearestIndex(10, 4), 2);
     expect(GainKnob.nearestIndex(75, 4), 3);
     expect(GainKnob.nearestIndex(170, 4), 3);
+  });
+
+  test('指示线颜色：正对某一档是那一档的颜色，两档之间渐变，超出范围取两端', () {
+    const colors = [
+      Color(0xFF00FF00),
+      Color(0xFFFFFF00),
+      Color(0xFFFF0000),
+      Color(0xFFFFFFFF),
+    ];
+    for (var i = 0; i < 4; i++) {
+      expect(GainKnob.colorAtAngle(GainKnob.angleForIndex(i, 4), colors), colors[i]);
+    }
+    expect(GainKnob.colorAtAngle(-70, colors), Color.lerp(colors[0], colors[1], 0.5));
+    expect(GainKnob.colorAtAngle(70, colors), Color.lerp(colors[2], colors[3], 0.5));
+    expect(GainKnob.colorAtAngle(-180, colors), colors.first);
+    expect(GainKnob.colorAtAngle(180, colors), colors.last);
   });
 }

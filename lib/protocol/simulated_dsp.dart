@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:typed_data';
 
 import '../models/output_mode.dart';
+import '../models/output_target.dart';
 import 'frame.dart';
 import 'messages.dart';
 import 'protocol_constants.dart';
@@ -16,6 +17,8 @@ import 'protocol_transport.dart';
 /// - 增益和音量互相独立，切换输出模式不改变音量（Q2）。
 /// - 音量 0–64，就是硬件内部音量；设备按键每次加减 4（协议 v0.3）。
 /// - 没有电量、没有序列号（Q5、Q7）。
+/// - 输出方式 USB / 蓝牙：和其他控制互相独立，切换不影响增益、音量、静音（2026-12-06 确认）；
+///   SET_OUTPUT 切换，GET_STATE / NOTIFY_STATE 第 4 个字节报当前值（[reportsOutputTarget] 为 false 时模拟旧固件，只报 3 个字节）。
 /// - 断电保存设置：[disconnect] 之后 [reconnect]，读到的还是原来的状态。
 ///
 /// 另有一组测试钩子：模拟按键上报、指定状态码、丢应答（超时）、传输出错、断开和重连。
@@ -33,7 +36,9 @@ class SimulatedDsp implements ProtocolTransport {
     this.legacyFirmware = false,
     Set<int> unsupportedCommands = const {},
     this.responseDelay = const Duration(milliseconds: 10),
-  })  : _status = initial,
+    OutputTarget outputTarget = OutputTarget.usb,
+    this.reportsOutputTarget = true,
+  })  : _status = initial.copyWith(outputTarget: initial.outputTarget ?? outputTarget),
         reportedProtocolVersion = reportedProtocolVersion ?? protocolVersion,
         _unsupported = {...unsupportedCommands};
 
@@ -51,7 +56,12 @@ class SimulatedDsp implements ProtocolTransport {
   final bool legacyFirmware;
   final Duration responseDelay;
 
+  /// GET_STATE / NOTIFY_STATE 带上第 4 个字节（输出方式）。false 模拟还没加这个字段的旧固件。
+  final bool reportsOutputTarget;
+
   final Set<int> _unsupported;
+
+  /// 设备的全部状态，[DeviceStatus.outputTarget] 始终有值。
   DeviceStatus _status;
 
   final _decoder = FrameDecoder();
@@ -70,6 +80,8 @@ class SimulatedDsp implements ProtocolTransport {
   int corruptedCount = 0;
 
   DeviceStatus get status => _status;
+
+  OutputTarget get outputTarget => _status.outputTarget!;
 
   bool get isConnected => _connected;
 
@@ -105,13 +117,25 @@ class SimulatedDsp implements ProtocolTransport {
   // ---------------------------------------------------------- 测试钩子
 
   /// 模拟设备上的物理按键：改变状态并主动上报 NOTIFY_STATE（第 6.1 节）。
-  void pressButtons({OutputMode? outputMode, int? volume, bool? muted}) {
+  void pressButtons({
+    OutputMode? outputMode,
+    int? volume,
+    bool? muted,
+    OutputTarget? outputTarget,
+  }) {
     if (volume != null) RangeError.checkValueInInterval(volume, 0, Protocol.maxVolume, 'volume');
-    _status = _status.copyWith(outputMode: outputMode, volume: volume, isMuted: muted);
+    _status = _status.copyWith(
+        outputMode: outputMode, volume: volume, isMuted: muted, outputTarget: outputTarget);
     _send(Frame(
         seq: Protocol.notifySeq,
         cmd: Cmd.notifyState,
-        payload: _status.encode()));
+        payload: _encodeStatus()));
+  }
+
+  /// GET_STATE / NOTIFY_STATE 的数据：新固件 4 字节，旧固件 3 字节。
+  List<int> _encodeStatus() {
+    final bytes = _status.encode();
+    return reportsOutputTarget ? bytes : bytes.sublist(0, 3);
   }
 
   /// 模拟设备上的音量键：每按一次加减 [volumeKeyStep]（4），到 0 / 64 为止，并上报 NOTIFY_STATE。
@@ -122,6 +146,9 @@ class SimulatedDsp implements ProtocolTransport {
 
   /// 设备音量键每次改变的硬件音量。
   static const volumeKeyStep = 4;
+
+  /// 模拟在设备上切换输出方式 USB / 蓝牙：改变状态并上报 NOTIFY_STATE。
+  void switchOutput(OutputTarget target) => pressButtons(outputTarget: target);
 
   /// 接下来 [times] 条请求不执行，直接回 [status]（如设备忙）。
   /// 回 [ProtocolStatus.checksumError] 时按第 7.1 节发 ERROR 帧。
@@ -211,6 +238,13 @@ class SimulatedDsp implements ProtocolTransport {
         }
         // 静音和音量各自独立：不改变音量值（5.5）。
         _status = _status.copyWith(isMuted: p[0] == 1);
+      case Cmd.setOutput:
+        if (p.length != 1 || p[0] > 0x01) {
+          _send(reply([outOfRange, ..._currentValues(req.cmd)]));
+          return;
+        }
+        // 只切输出方式，其他状态不动。
+        _status = _status.copyWith(outputTarget: OutputTargetCodec.decode(p[0]));
     }
     _send(reply([ProtocolStatus.success.code, ..._currentValues(req.cmd)]));
   }
@@ -221,6 +255,7 @@ class SimulatedDsp implements ProtocolTransport {
         Cmd.setGain,
         Cmd.setVolume,
         Cmd.setMute,
+        Cmd.setOutput,
       }.contains(cmd);
 
   /// 应答里状态码后面的字段（第 5 节）。
@@ -232,10 +267,11 @@ class SimulatedDsp implements ProtocolTransport {
             firmware.minor,
             firmware.patch,
           ],
-        Cmd.getState => _status.encode(),
+        Cmd.getState => _encodeStatus(),
         Cmd.setGain => [OutputModeCodec.encode(_status.outputMode)],
         Cmd.setVolume => [_status.volume],
         Cmd.setMute => [_status.isMuted ? 1 : 0],
+        Cmd.setOutput => [OutputTargetCodec.encode(outputTarget)],
         _ => const [],
       };
 

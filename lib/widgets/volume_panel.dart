@@ -7,6 +7,7 @@ import 'radio_dial_volume.dart';
 ///
 /// [value] 是设备回传的音量（刻度窗上方居中的数字），[dialValue] 是刻度窗指针位置。
 /// 静音时刻度窗降到 35% 不透明度且不可拖动，数字换成 MUTE。
+/// [isFixed]（LO 输出，音量固定）时刻度窗同样变暗、不可拖动，数字照常显示。
 /// 离线时的整体置灰由外层处理。
 class VolumePanel extends StatelessWidget {
   const VolumePanel({
@@ -14,6 +15,7 @@ class VolumePanel extends StatelessWidget {
     required this.value,
     required this.dialValue,
     required this.isMuted,
+    this.isFixed = false,
     required this.enabled,
     required this.onChangeStart,
     required this.onChanged,
@@ -23,6 +25,9 @@ class VolumePanel extends StatelessWidget {
   final int value;
   final int dialValue;
   final bool isMuted;
+
+  /// 音量固定、不能调（LO 输出）。
+  final bool isFixed;
   final bool enabled;
   final ValueChanged<int> onChangeStart;
   final ValueChanged<int> onChanged;
@@ -33,7 +38,7 @@ class VolumePanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final adjustable = enabled && !isMuted;
+    final adjustable = enabled && !isMuted && !isFixed;
 
     // 不加外层卡片：直接放在页面背景上，左右与上方设备卡片对齐。
     return Padding(
@@ -81,7 +86,7 @@ class VolumePanel extends StatelessWidget {
           const SizedBox(height: 10),
           AnimatedOpacity(
             duration: const Duration(milliseconds: 180),
-            opacity: isMuted ? AppColors.mutedDialOpacity : 1,
+            opacity: isMuted || isFixed ? AppColors.mutedDialOpacity : 1,
             child: IgnorePointer(
               ignoring: !adjustable,
               child: RadioDialVolume(

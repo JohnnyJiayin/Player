@@ -6,6 +6,7 @@ import 'package:bt_remote/ble/simulated_ble_central.dart';
 import 'package:bt_remote/models/device.dart';
 import 'package:bt_remote/models/device_state.dart';
 import 'package:bt_remote/models/output_mode.dart';
+import 'package:bt_remote/models/output_target.dart';
 import 'package:bt_remote/protocol/messages.dart';
 import 'package:bt_remote/protocol/protocol_constants.dart';
 import 'package:bt_remote/protocol/simulated_dsp.dart';
@@ -470,6 +471,42 @@ void main() {
       expect(dspOf(a).status.isMuted, isTrue);
       await service.setMuted(false);
       expect(service.state.isMuted, isFalse);
+    });
+
+    test('输出方式 USB / 蓝牙：下发给设备，以回传为准，不改变其他状态', () async {
+      await boot([forms(a)]);
+      await until(() => service.currentDevice?.canControl ?? false);
+      final before = service.state;
+      expect(before.outputTarget, OutputTarget.usb);
+
+      await service.setOutputTarget(OutputTarget.bluetooth);
+      expect(dspOf(a).outputTarget, OutputTarget.bluetooth);
+      expect(service.state, before.copyWith(outputTarget: OutputTarget.bluetooth));
+      expect(dspOf(a).received.last.cmd, Cmd.setOutput);
+    });
+
+    test('连上时从 GET_STATE 读到输出方式', () async {
+      await boot([forms(a, dsp: SimulatedDsp(outputTarget: OutputTarget.bluetooth))]);
+      await until(() => service.state.outputTarget == OutputTarget.bluetooth);
+    });
+
+    test('设备上切换输出方式（NOTIFY_STATE 第 4 个字节）：界面跟着变', () async {
+      await boot([forms(a)]);
+      await until(() => service.currentDevice?.canControl ?? false);
+
+      dspOf(a).switchOutput(OutputTarget.bluetooth);
+      await until(() => service.state.outputTarget == OutputTarget.bluetooth);
+      expect(service.state.volume, 50, reason: '其他状态不变');
+    });
+
+    test('旧固件只报 3 个字节：输出方式沿用上次已知的值，不被冲成默认', () async {
+      await boot([forms(a, dsp: SimulatedDsp(reportsOutputTarget: false))]);
+      await until(() => service.currentDevice?.canControl ?? false);
+
+      await service.setOutputTarget(OutputTarget.bluetooth);
+      dspOf(a).pressButtons(volume: 8);
+      await until(() => service.state.volume == 13);
+      expect(service.state.outputTarget, OutputTarget.bluetooth);
     });
 
     test('设备上按键（NOTIFY_STATE）：界面跟着变', () async {

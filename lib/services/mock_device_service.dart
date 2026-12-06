@@ -3,6 +3,7 @@ import 'dart:async';
 import '../models/device.dart';
 import '../models/device_state.dart';
 import '../models/output_mode.dart';
+import '../models/output_target.dart';
 import '../protocol/protocol_constants.dart';
 import '../protocol/volume_scale.dart';
 import 'device_history_store.dart';
@@ -172,6 +173,20 @@ class MockDeviceService implements DeviceService {
   @override
   Future<void> setMuted(bool muted) =>
       _updateState((s) => s.copyWith(isMuted: muted));
+
+  /// 输出方式和其他控制互相独立：只改输出方式。
+  @override
+  Future<void> setOutputTarget(OutputTarget target) =>
+      _updateState((s) => s.copyWith(outputTarget: target));
+
+  /// 模拟设备上切换输出方式（设备发 NOTIFY_STATE）。
+  void switchOutputOnDevice(OutputTarget target) {
+    final id = _currentId;
+    if (id == null) return;
+    final next = (_states[id] ?? const DeviceState.initial()).copyWith(outputTarget: target);
+    _states[id] = next;
+    _stateController.add(next);
+  }
 
   @override
   Future<void> renameDevice(String deviceId, String? localName) async {

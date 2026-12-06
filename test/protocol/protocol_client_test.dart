@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:bt_remote/models/output_mode.dart';
+import 'package:bt_remote/models/output_target.dart';
 import 'package:bt_remote/protocol/frame.dart';
 import 'package:bt_remote/protocol/messages.dart';
 import 'package:bt_remote/protocol/protocol_client.dart';
@@ -40,7 +41,7 @@ void main() {
       final ok = r as HandshakeOk;
       expect(ok.info.model, DeviceModel.forms);
       expect(ok.status,
-          const DeviceStatus(outputMode: OutputMode.mid, volume: 32, isMuted: false));
+          const DeviceStatus(outputMode: OutputMode.mid, volume: 32, isMuted: false, outputTarget: OutputTarget.usb));
       expect(dsp.received.map((f) => f.cmd), [Cmd.getDeviceInfo, Cmd.getState]);
     });
 
@@ -88,13 +89,13 @@ void main() {
       expect(await client.setVolume(12), 12);
       expect(await client.setMute(true), isTrue);
       expect(dsp.status,
-          const DeviceStatus(outputMode: OutputMode.high, volume: 12, isMuted: true));
+          const DeviceStatus(outputMode: OutputMode.high, volume: 12, isMuted: true, outputTarget: OutputTarget.usb));
     });
 
     test('GET_STATE 读到设备当前的输出模式、音量、静音（C-01）', () async {
       dsp.pressButtons(outputMode: OutputMode.lineOut, volume: 3, muted: true);
       expect(await client.getState(),
-          const DeviceStatus(outputMode: OutputMode.lineOut, volume: 3, isMuted: true));
+          const DeviceStatus(outputMode: OutputMode.lineOut, volume: 3, isMuted: true, outputTarget: OutputTarget.usb));
     });
 
     test('设备音量键每次 ±4，到 0 / 64 为止（第 5 节）', () async {
@@ -147,6 +148,35 @@ void main() {
         expect(await client.setOutputMode(g), g);
         expect((await client.getState()).volume, 11);
       }
+    });
+
+    test('GET_STATE 第 4 个字节是输出方式；旧固件只回 3 个字节时为 null', () async {
+      expect((await client.getState()).outputTarget, OutputTarget.usb);
+      final legacy = SimulatedDsp(
+          outputTarget: OutputTarget.bluetooth, reportsOutputTarget: false);
+      final c = connect(legacy);
+      expect((await c.getState()).outputTarget, isNull);
+      await c.close();
+      legacy.dispose();
+    });
+
+    test('SET_OUTPUT：切换 USB / 蓝牙，返回设备回传的值；不影响增益、音量、静音', () async {
+      await client.setOutputMode(OutputMode.high);
+      await client.setVolume(40);
+      await client.setMute(true);
+      final before = await client.getState();
+
+      expect(await client.setOutputTarget(OutputTarget.bluetooth), OutputTarget.bluetooth);
+      expect(dsp.outputTarget, OutputTarget.bluetooth);
+      expect(await client.getState(), before.copyWith(outputTarget: OutputTarget.bluetooth));
+      expect(await client.setOutputTarget(OutputTarget.usb), OutputTarget.usb);
+      expect(await client.getState(), before);
+
+      final sent = dsp.received.where((f) => f.cmd == Cmd.setOutput).toList();
+      expect(sent.map((f) => f.payload.toList()), [
+        [0x01],
+        [0x00],
+      ]);
     });
 
     test('Q3：LO 和增益二选一，切到 LO 后再切回增益档位', () async {
@@ -229,7 +259,7 @@ void main() {
           client.setVolume(6), throwsA(isA<ProtocolTimeoutException>()));
       expect(dsp.status.volume, 6);
       expect(await client.getState(),
-          const DeviceStatus(outputMode: OutputMode.mid, volume: 6, isMuted: false));
+          const DeviceStatus(outputMode: OutputMode.mid, volume: 6, isMuted: false, outputTarget: OutputTarget.usb));
     });
 
     test('设备不认识的指令码：回“指令码 + 0x80”和状态码 02', () async {
@@ -262,7 +292,7 @@ void main() {
       dsp.pressButtons(outputMode: OutputMode.lineOut, volume: 10);
       final n = await next as StateChanged;
       expect(n.status,
-          const DeviceStatus(outputMode: OutputMode.lineOut, volume: 10, isMuted: false));
+          const DeviceStatus(outputMode: OutputMode.lineOut, volume: 10, isMuted: false, outputTarget: OutputTarget.usb));
     });
 
     test('按键切换输出模式：上报里的音量不变（Q2）', () async {
@@ -270,6 +300,32 @@ void main() {
       final next = client.notifications.first;
       dsp.pressButtons(outputMode: OutputMode.high);
       expect((await next as StateChanged).status.volume, 13);
+    });
+
+    test('设备上切换输出方式 → NOTIFY_STATE，第 4 个字节是输出方式，其他字段不变', () async {
+      await client.setVolume(13);
+      final next = client.notifications.first;
+      dsp.switchOutput(OutputTarget.bluetooth);
+      expect((await next as StateChanged).status,
+          const DeviceStatus(
+              outputMode: OutputMode.mid,
+              volume: 13,
+              isMuted: false,
+              outputTarget: OutputTarget.bluetooth));
+    });
+
+    test('NOTIFY_STATE 3 字节（旧固件）照常解出，输出方式为 null；输出方式取值不对时丢弃', () async {
+      final t = _ManualTransport();
+      final c = ProtocolClient(t, timeout: shortTimeout);
+      final got = <DeviceNotification>[];
+      c.notifications.listen(got.add);
+      t.push(Frame(seq: 0, cmd: Cmd.notifyState, payload: [0x01, 0x20, 0x00]));
+      t.push(Frame(seq: 0, cmd: Cmd.notifyState, payload: [0x01, 0x20, 0x00, 0x07]));
+      t.push(Frame(seq: 0, cmd: Cmd.notifyState, payload: [0x01, 0x20, 0x00, 0x01]));
+      await Future<void>.delayed(Duration.zero);
+      expect(got.map((n) => (n as StateChanged).status.outputTarget),
+          [null, OutputTarget.bluetooth]);
+      await c.close();
     });
 
     test('v0.1 的电量上报（41）被忽略，不会报错', () async {
@@ -382,7 +438,7 @@ void main() {
       final again = connect(dsp);
       final r = await again.handshake() as HandshakeOk;
       expect(r.status,
-          const DeviceStatus(outputMode: OutputMode.lineOut, volume: 15, isMuted: false));
+          const DeviceStatus(outputMode: OutputMode.lineOut, volume: 15, isMuted: false, outputTarget: OutputTarget.usb));
       await again.close();
     });
   });

@@ -31,8 +31,15 @@ abstract final class AppColors {
   /// 次要文字
   static const Color textSecondary = Color(0xFF9E9E9E);
 
-  /// 旋钮当前档位的圆点和光晕、旋钮顶面指示线（与在线绿点同色）；档位文字不用绿色
+  /// 旋钮当前档位的圆点和光晕、旋钮顶面指示线的默认颜色（与在线绿点同色）；档位文字不用绿色。
+  /// 主页的输出模式旋钮按档位分色，见下面四个 mode* 颜色。
   static const Color knobLabelActive = online;
+
+  /// 输出模式旋钮各档的指示灯和指示线：L 绿、M 黄、H 红、LO 白。
+  static const Color modeLow = online;
+  static const Color modeMid = Color(0xFFFDD835);
+  static const Color modeHigh = error;
+  static const Color modeLineOut = textPrimary;
 
   /// 旋钮未选中档位的标签和圆点：比次要文字暗一档，拉开与当前档位（亮香槟金）的亮度差
   static const Color knobLabelInactive = Color(0xFF666666);
@@ -73,7 +80,7 @@ abstract final class AppColors {
   /// 离线时整块控件的不透明度
   static const double offlineOpacity = 0.4;
 
-  /// 静音时刻度窗的不透明度
+  /// 静音或音量固定（LO 输出）时刻度窗的不透明度
   static const double mutedDialOpacity = 0.35;
 
   /// 金属高光（拉丝纹理的亮纹、扫光），使用时配合 4%–15% 透明度
