@@ -56,8 +56,8 @@ class DeviceViewModel extends ChangeNotifier {
   Timer? _throttleTimer;
   int? _queuedVolume;
 
-  /// 最近一次下发的界面音量换算成的硬件音量（[uiToDevice]）。
-  int? _lastSentDeviceVolume;
+  /// 这次拖动里最近一次下发的界面音量；还没下发过是 null。
+  int? _lastSentVolume;
 
   /// 设备列表：在线在前，离线在后，组内保持原顺序。
   List<Device> get devices {
@@ -181,7 +181,7 @@ class DeviceViewModel extends ChangeNotifier {
     _isDraggingVolume = true;
     _pendingVolumeTimer?.cancel();
     // 每次拖动都以设备当前音量为起点比较（期间设备按键可能改过音量）。
-    _lastSentDeviceVolume = null;
+    _lastSentVolume = null;
   }
 
   /// 拖动中：圆点跟手；只有换算后的硬件音量变了才调 setVolume，每 [volumeThrottle] 最多一次。
@@ -196,7 +196,8 @@ class DeviceViewModel extends ChangeNotifier {
     _throttledSetVolume(v);
   }
 
-  /// 松手：取消节流中排队的值，再把最终值发一次。
+  /// 松手：取消节流中排队的值；最终值和最近一次下发的（没下发过就和设备当前的）不同时才发。
+  /// 已经在 100 或 0 时继续往外拖、点按当前刻度，都不下发。
   void onVolumeChangeEnd(double value) {
     if (!canControl || !_isDraggingVolume) return;
     _isDraggingVolume = false;
@@ -205,10 +206,10 @@ class DeviceViewModel extends ChangeNotifier {
     _commitVolume(v);
   }
 
-  /// 发出最终值，并让滑块停在这个位置，直到设备回传或超时。
+  /// 需要时发出最终值，并让滑块停在这个位置，直到设备回传或超时。
   void _commitVolume(int v) {
     _pendingVolume = v;
-    _sendVolume(v);
+    if (v != (_lastSentVolume ?? _state.volume)) _sendVolume(v);
     _pendingVolumeTimer?.cancel();
     _pendingVolumeTimer = Timer(_pendingVolumeTimeout, () {
       _pendingVolume = null;
@@ -240,7 +241,7 @@ class DeviceViewModel extends ChangeNotifier {
 
   /// [v] 换算后的硬件音量和最近一次下发的（还没下发过就和设备当前的）不同。
   bool _changesDeviceVolume(int v) =>
-      uiToDevice(v) != (_lastSentDeviceVolume ?? uiToDevice(_state.volume));
+      uiToDevice(v) != uiToDevice(_lastSentVolume ?? _state.volume);
 
   void _cancelThrottle() {
     _throttleTimer?.cancel();
@@ -249,7 +250,7 @@ class DeviceViewModel extends ChangeNotifier {
   }
 
   void _sendVolume(int v) {
-    _lastSentDeviceVolume = uiToDevice(v);
+    _lastSentVolume = v;
     final seq = ++_volumeSeq;
     // 只有最后发出的那条音量指令失败，才把指针拉回设备当前值；
     // 拖动中途某一条失败、后面的成功时，指针不动。
@@ -271,7 +272,7 @@ class DeviceViewModel extends ChangeNotifier {
     _pendingVolumeTimer?.cancel();
     _pendingVolumeTimer = null;
     _pendingVolume = null;
-    _lastSentDeviceVolume = null;
+    _lastSentVolume = null;
     _isDraggingVolume = false;
   }
 

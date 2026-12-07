@@ -103,7 +103,7 @@ class _RecordingDeviceService implements DeviceService {
 }
 
 void main() {
-  testWidgets('拖动音量：硬件音量变了才发，每 100ms 最多一次，松手再发最终值',
+  testWidgets('拖动音量：硬件音量变了才发，每 100ms 最多一次，松手时最终值变了再发',
       (tester) async {
     final service = _RecordingDeviceService();
     final vm = DeviceViewModel(service);
@@ -156,7 +156,41 @@ void main() {
     expect(service.volumeCalls, [52, 51]);
 
     vm.onVolumeChangeEnd(51);
-    expect(service.volumeCalls, [52, 51, 51], reason: '松手总是再发一次最终值');
+    expect(service.volumeCalls, [52, 51], reason: '最终值刚刚已经发过，松手不重复发');
+    await tester.pump(const Duration(seconds: 1));
+
+    vm.dispose();
+    service.dispose();
+  });
+
+  testWidgets('音量已经是 100 / 0 时继续往外拖、点按当前刻度：不下发 SET_VOLUME', (tester) async {
+    final service = _RecordingDeviceService();
+    final vm = DeviceViewModel(service);
+
+    for (final edge in [100, 0]) {
+      service.push(DeviceState(gain: Gain.mid, volume: edge, isMuted: false));
+      await tester.pump();
+      service.volumeCalls.clear();
+
+      // 拖到头以后滚筒不再转，只剩开始和松手。
+      vm.onVolumeChangeStart(edge.toDouble());
+      vm.onVolumeChangeEnd(edge.toDouble());
+      // 反复拖几次，或者点按当前刻度（开始、变化、松手都是同一个值）。
+      for (var i = 0; i < 3; i++) {
+        vm.onVolumeChangeStart(edge.toDouble());
+        vm.onVolumeChanged(edge.toDouble());
+        vm.onVolumeChangeEnd(edge.toDouble());
+        await tester.pump(DeviceViewModel.volumeThrottle);
+      }
+      expect(service.volumeCalls, isEmpty, reason: '音量 $edge 没变，不该发');
+      expect(vm.sliderVolume, edge);
+    }
+
+    // 从 0 拖开再拖回 0：中途发过别的值，松手的 0 和最近一次发的不同，要发。
+    vm.onVolumeChangeStart(0);
+    vm.onVolumeChanged(10);
+    vm.onVolumeChangeEnd(0);
+    expect(service.volumeCalls, [10, 0]);
     await tester.pump(const Duration(seconds: 1));
 
     vm.dispose();
