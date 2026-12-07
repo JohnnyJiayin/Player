@@ -16,6 +16,7 @@ class FakeAuthService implements AuthService {
   Object? loginError;
 
   static const user = AuthUser(id: 'u1', role: 'user', displayName: '用户0000');
+  static const admin = AuthUser(id: 'a1', role: 'admin', displayName: '客服');
 
   @override
   AuthUser? get currentUser => _user;
@@ -49,6 +50,16 @@ class FakeAuthService implements AuthService {
   @override
   Future<void> logout() async {
     calls.add('logout');
+    _user = null;
+    _controller.add(null);
+  }
+
+  Object? deleteError;
+
+  @override
+  Future<void> deleteAccount() async {
+    calls.add('delete');
+    if (deleteError != null) throw deleteError!;
     _user = null;
     _controller.add(null);
   }

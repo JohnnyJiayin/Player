@@ -1,32 +1,71 @@
 import 'package:flutter/foundation.dart';
 
-import '../models/output_mode.dart';
+import '../models/gain.dart';
+import '../models/work_mode.dart';
 import 'protocol_constants.dart';
 
-/// 各条指令的数据部分（第 5、6 节）和 App 模型之间的转换。
+/// 各条指令的数据部分（协议 v0.4 第 5、6 节）和 App 模型之间的转换。
 ///
 /// 解码失败（长度不对、取值不在定义里）一律抛 [FormatException]。
 
 // ---------------------------------------------------------------- 共用取值
 
-/// 输出模式（协议字段 gain）编码：00 = 增益 L，01 = 增益 M，02 = 增益 H，03 = LO 输出。
-/// LO 和 L/M/H 互斥，同一时间只能是其中一个（第 5 节，Q3）。
-/// 显式映射，不依赖 [OutputMode] 的声明顺序。
-abstract final class OutputModeCodec {
-  static int encode(OutputMode mode) => switch (mode) {
-        OutputMode.low => 0x00,
-        OutputMode.mid => 0x01,
-        OutputMode.high => 0x02,
-        OutputMode.lineOut => 0x03,
+/// 增益 gain 编码：00 = L，01 = M，02 = H。只有这 3 个值；LO 是独立的 lo_mode 字段（第 5 节）。
+/// 显式映射，不依赖 [Gain] 的声明顺序。
+abstract final class GainCodec {
+  static int encode(Gain gain) => switch (gain) {
+        Gain.low => 0x00,
+        Gain.mid => 0x01,
+        Gain.high => 0x02,
       };
 
-  static OutputMode decode(int code) => switch (code) {
-        0x00 => OutputMode.low,
-        0x01 => OutputMode.mid,
-        0x02 => OutputMode.high,
-        0x03 => OutputMode.lineOut,
-        _ => throw FormatException('未知的输出模式编码', code),
+  static Gain decode(int code) => switch (code) {
+        0x00 => Gain.low,
+        0x01 => Gain.mid,
+        0x02 => Gain.high,
+        _ => throw FormatException('未知的增益编码', code),
       };
+
+  /// SET_GAIN 应答去掉状态码之后：1 字节，切换后的实际档位（5.3）。
+  /// 增益和音量互相独立，应答里没有音量（Q2）。
+  static Gain decodeData(List<int> data) {
+    _expectLength(data, 1, 'SET_GAIN');
+    return decode(data[0]);
+  }
+}
+
+/// 工作模式 work_mode 编码：00 = USB，01 = 蓝牙（第 5 节）。
+/// 显式映射，不依赖 [WorkMode] 的声明顺序。
+abstract final class WorkModeCodec {
+  static int encode(WorkMode mode) => switch (mode) {
+        WorkMode.usb => 0x00,
+        WorkMode.bluetooth => 0x01,
+      };
+
+  static WorkMode decode(int code) => switch (code) {
+        0x00 => WorkMode.usb,
+        0x01 => WorkMode.bluetooth,
+        _ => throw FormatException('未知的工作模式编码', code),
+      };
+
+  /// SET_WORK_MODE 应答去掉状态码之后：1 字节，切换后的实际工作模式（5.7）。
+  static WorkMode decodeData(List<int> data) {
+    _expectLength(data, 1, 'SET_WORK_MODE');
+    return decode(data[0]);
+  }
+}
+
+/// LO 模式 lo_mode 编码：00 = 增益模式，01 = LO 模式（第 5 节）。true 表示 LO 模式。
+abstract final class LoModeCodec {
+  static int encode(bool isLineOut) => isLineOut ? 0x01 : 0x00;
+
+  static bool decode(int code) => _flag(code, 'lo_mode');
+
+  /// SET_LO_MODE 应答去掉状态码之后：1 字节，切换后的实际模式（5.8）。
+  static bool decodeData(List<int> data) {
+    _expectLength(data, 1, 'SET_LO_MODE');
+    return decode(data[0]);
+  }
 }
 
 /// 音量 0–64（`00`–`40`），就是硬件内部音量；超出时设备回状态码 01（5.4）。
@@ -49,149 +88,145 @@ void _expectLength(List<int> data, int length, String what) {
 
 // ---------------------------------------------------------------- 5.1 GET_DEVICE_INFO
 
-@immutable
-class FirmwareVersion implements Comparable<FirmwareVersion> {
-  const FirmwareVersion(this.major, this.minor, this.patch);
-
-  final int major;
-  final int minor;
-  final int patch;
-
-  @override
-  int compareTo(FirmwareVersion other) {
-    if (major != other.major) return major.compareTo(other.major);
-    if (minor != other.minor) return minor.compareTo(other.minor);
-    return patch.compareTo(other.patch);
-  }
-
-  bool operator <(FirmwareVersion other) => compareTo(other) < 0;
-
-  @override
-  bool operator ==(Object other) =>
-      other is FirmwareVersion && compareTo(other) == 0;
-
-  @override
-  int get hashCode => Object.hash(major, minor, patch);
-
-  @override
-  String toString() => '$major.$minor.$patch';
-}
-
+/// GET_DEVICE_INFO 应答的内容：协议版本、型号、工作模式（5.1）。
+/// 应答里没有固件版本号（2026-12-06 和硬件方确认）。
 @immutable
 class DeviceInfo {
   const DeviceInfo({
     required this.protocolVersion,
     required this.modelCode,
-    required this.firmware,
+    required this.workMode,
   });
 
-  /// 设备支持的协议版本。
+  /// 设备支持的协议版本。硬件每新增功能，协议版本号加 1，
+  /// 设备支持哪些功能按这个版本号判断（第 1 节）。
   final int protocolVersion;
 
   /// 原始型号编码；不是我方型号时 [model] 为 null。
   final int modelCode;
-  final FirmwareVersion firmware;
+
+  /// 设备当前的工作模式 USB / 蓝牙。
+  final WorkMode workMode;
 
   DeviceModel? get model => DeviceModel.fromCode(modelCode);
 
-  /// 应答数据去掉状态码之后的 5 字节：protocol, model, fw_major, fw_minor, fw_patch。
+  /// 应答数据去掉状态码之后的 3 字节：protocol, model, work_mode（5.1）。
   static DeviceInfo decode(List<int> data) {
-    _expectLength(data, 5, 'GET_DEVICE_INFO');
+    _expectLength(data, 3, 'GET_DEVICE_INFO');
     return DeviceInfo(
       protocolVersion: data[0],
       modelCode: data[1],
-      firmware: FirmwareVersion(data[2], data[3], data[4]),
+      workMode: WorkModeCodec.decode(data[2]),
     );
   }
 
-  List<int> encode() => [
-        protocolVersion,
-        modelCode,
-        firmware.major,
-        firmware.minor,
-        firmware.patch,
-      ];
+  List<int> encode() => [protocolVersion, modelCode, WorkModeCodec.encode(workMode)];
 
   @override
   bool operator ==(Object other) =>
       other is DeviceInfo &&
       other.protocolVersion == protocolVersion &&
       other.modelCode == modelCode &&
-      other.firmware == firmware;
+      other.workMode == workMode;
 
   @override
-  int get hashCode => Object.hash(protocolVersion, modelCode, firmware);
+  int get hashCode => Object.hash(protocolVersion, modelCode, workMode);
 
   @override
   String toString() =>
-      'DeviceInfo(protocol: $protocolVersion, model: ${model?.displayName ?? modelCode}, fw: $firmware)';
+      'DeviceInfo(protocol: $protocolVersion, model: ${model?.displayName ?? modelCode}, workMode: ${workMode.name})';
 }
 
 // ---------------------------------------------------------------- 5.2 GET_STATE
 
-/// 协议里的控制状态：gain（输出模式）、volume（硬件音量 0–64）、mute。
+/// 协议里的设备状态（v0.4）。
 ///
-/// GET_STATE 应答去掉状态码之后（5.2，应答共 4 字节：status、gain、volume、mute）
-/// 和 NOTIFY_STATE 上报（6.1）都是这 3 个字段。
+/// GET_STATE 应答去掉状态码之后（5.2）和 NOTIFY_STATE 上报（6.1）是同样的 6 个字节：
+/// gain、volume、mute、work_mode、lo_mode、low_battery。
 /// 界面用的是 0–100 的 `DeviceState`，由 Service 用 `volume_scale.dart` 换算，这里不转。
 @immutable
 class DeviceStatus {
   const DeviceStatus({
-    required this.outputMode,
+    required this.gain,
     required this.volume,
     required this.isMuted,
+    this.workMode = WorkMode.usb,
+    this.isLineOut = false,
+    this.isLowBattery = false,
   });
 
-  final OutputMode outputMode;
+  /// 数据长度：6 字节（GET_STATE 应答另有 1 字节状态码在前面）。
+  static const length = 6;
+
+  /// 增益 L / M / H。LO 模式下设备填什么还没定（协议第 9 节）。
+  final Gain gain;
 
   /// 硬件音量 0–64。
   final int volume;
   final bool isMuted;
+  final WorkMode workMode;
 
-  DeviceStatus copyWith({OutputMode? outputMode, int? volume, bool? isMuted}) {
+  /// lo_mode = 01。
+  final bool isLineOut;
+
+  /// low_battery = 01。
+  final bool isLowBattery;
+
+  DeviceStatus copyWith({
+    Gain? gain,
+    int? volume,
+    bool? isMuted,
+    WorkMode? workMode,
+    bool? isLineOut,
+    bool? isLowBattery,
+  }) {
     return DeviceStatus(
-      outputMode: outputMode ?? this.outputMode,
+      gain: gain ?? this.gain,
       volume: volume ?? this.volume,
       isMuted: isMuted ?? this.isMuted,
+      workMode: workMode ?? this.workMode,
+      isLineOut: isLineOut ?? this.isLineOut,
+      isLowBattery: isLowBattery ?? this.isLowBattery,
     );
   }
 
   static DeviceStatus decode(List<int> data) {
-    _expectLength(data, 3, 'GET_STATE / NOTIFY_STATE');
+    _expectLength(data, length, 'GET_STATE / NOTIFY_STATE');
     return DeviceStatus(
-      outputMode: OutputModeCodec.decode(data[0]),
+      gain: GainCodec.decode(data[0]),
       volume: _volume(data[1]),
       isMuted: _flag(data[2], 'mute'),
+      workMode: WorkModeCodec.decode(data[3]),
+      isLineOut: LoModeCodec.decode(data[4]),
+      isLowBattery: _flag(data[5], 'low_battery'),
     );
   }
 
-  List<int> encode() =>
-      [OutputModeCodec.encode(outputMode), volume, isMuted ? 1 : 0];
+  List<int> encode() => [
+        GainCodec.encode(gain),
+        volume,
+        isMuted ? 1 : 0,
+        WorkModeCodec.encode(workMode),
+        LoModeCodec.encode(isLineOut),
+        isLowBattery ? 1 : 0,
+      ];
 
   @override
   bool operator ==(Object other) =>
       other is DeviceStatus &&
-      other.outputMode == outputMode &&
+      other.gain == gain &&
       other.volume == volume &&
-      other.isMuted == isMuted;
+      other.isMuted == isMuted &&
+      other.workMode == workMode &&
+      other.isLineOut == isLineOut &&
+      other.isLowBattery == isLowBattery;
 
   @override
-  int get hashCode => Object.hash(outputMode, volume, isMuted);
+  int get hashCode => Object.hash(gain, volume, isMuted, workMode, isLineOut, isLowBattery);
 
   @override
-  String toString() =>
-      'DeviceStatus(mode: ${outputMode.label}, level: $volume, muted: $isMuted)';
-}
-
-// ---------------------------------------------------------------- 5.3 SET_GAIN
-
-/// SET_GAIN 应答去掉状态码之后：切换后的实际输出模式（应答共 2 字节：status、gain）。
-/// 增益和音量互相独立，应答里没有音量（Q2）。
-abstract final class GainAckCodec {
-  static OutputMode decode(List<int> data) {
-    _expectLength(data, 1, 'SET_GAIN');
-    return OutputModeCodec.decode(data[0]);
-  }
+  String toString() => 'DeviceStatus(gain: ${gain.label}, level: $volume, muted: $isMuted, '
+      'work: ${workMode.name}, lo: $isLineOut, lowBattery: $isLowBattery)';
 }
 
 // ---------------------------------------------------------------- 5.4 / 5.5
@@ -212,7 +247,7 @@ abstract final class MuteCodec {
 
 // ---------------------------------------------------------------- 6 主动上报
 
-/// 设备主动上报的内容（第 6 节）。v0.2 只有 NOTIFY_STATE 一种。
+/// 设备主动上报的内容（第 6 节）。只有 NOTIFY_STATE 一种。
 sealed class DeviceNotification {
   const DeviceNotification();
 
@@ -223,7 +258,7 @@ sealed class DeviceNotification {
       };
 }
 
-/// 6.1 NOTIFY_STATE：设备上的物理按键改变了输出模式、音量或静音。
+/// 6.1 NOTIFY_STATE：设备上的按键改变了任一字段，或低电量状态变化。
 class StateChanged extends DeviceNotification {
   const StateChanged(this.status);
 

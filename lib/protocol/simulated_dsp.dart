@@ -2,50 +2,60 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:typed_data';
 
-import '../models/output_mode.dart';
+import '../models/gain.dart';
+import '../models/work_mode.dart';
 import 'frame.dart';
 import 'messages.dart';
 import 'protocol_constants.dart';
 import 'protocol_transport.dart';
 
-/// 按协议 v0.2 行为模拟的设备端（蓝牙模块透传 + DSP），用来在新固件样机到之前开发和测试 App。
+/// 按协议 v0.4 行为模拟的设备端（蓝牙模块透传 + DSP），用来在新固件样机到之前开发和测试 App。
 ///
 /// 它就是一条 [ProtocolTransport]：App 写进来的字节按 DSP 的方式切帧、执行、应答。
-/// 按硬件方 2026-12-04 的答复：
-/// - 输出模式：增益 L/M/H 或 LO，二选一（Q3）。
-/// - 增益和音量互相独立，切换输出模式不改变音量（Q2）。
+/// 按硬件方 2026-12-04、12-06 的答复：
+/// - 增益 L/M/H（SET_GAIN）和 LO 模式（SET_LO_MODE）是两个字段。SET_GAIN 只改 gain，SET_LO_MODE 只改 lo_mode；
+///   LO 模式下 gain 保留切到 LO 之前的档位（协议第 9 节的建议，还没确认）。
+/// - 增益和音量互相独立，切换增益或 LO 不改变音量（Q2）。
 /// - 音量 0–64，就是硬件内部音量；设备按键每次加减 4（协议 v0.3）。
-/// - 没有电量、没有序列号（Q5、Q7）。
+/// - 工作模式 USB / 蓝牙（SET_WORK_MODE），切换不影响其他字段。
+/// - 只报是否低电量，没有电量百分比；低电量状态变化时上报 NOTIFY_STATE（[setLowBattery]）。
+/// - 没有序列号（Q7），也没有固件版本号：GET_DEVICE_INFO 回协议版本、型号和当前工作模式（5.1）。
 /// - 断电保存设置：[disconnect] 之后 [reconnect]，读到的还是原来的状态。
 ///
 /// 另有一组测试钩子：模拟按键上报、指定状态码、丢应答（超时）、传输出错、断开和重连。
 class SimulatedDsp implements ProtocolTransport {
   SimulatedDsp({
     DeviceStatus initial = const DeviceStatus(
-      outputMode: OutputMode.mid,
+      gain: Gain.mid,
       volume: 32,
       isMuted: false,
     ),
     this.modelCode = 0x01,
-    this.firmware = const FirmwareVersion(1, 0, 0),
     this.protocolVersion = Protocol.version,
+    int? reportedProtocolVersion,
     this.legacyFirmware = false,
     Set<int> unsupportedCommands = const {},
     this.responseDelay = const Duration(milliseconds: 10),
   })  : _status = initial,
+        reportedProtocolVersion = reportedProtocolVersion ?? protocolVersion,
         _unsupported = {...unsupportedCommands};
 
   final int modelCode;
-  final FirmwareVersion firmware;
 
-  /// 设备支持的协议版本，GET_DEVICE_INFO 里返回；收到其他版本的帧时回状态码 05。
+  /// 设备接受的帧版本；收到其他版本的帧时回状态码 05。
   final int protocolVersion;
+
+  /// GET_DEVICE_INFO 里报告的协议版本，默认和 [protocolVersion] 相同。
+  /// 设成更大的值可以模拟“固件比 App 新，但仍兼容旧版本的帧”（第 8 节：提示更新 App）。
+  final int reportedProtocolVersion;
 
   /// 旧固件：不认识协议，什么都不回（第 8 节：GET_DEVICE_INFO 超时 → 需要升级固件）。
   final bool legacyFirmware;
   final Duration responseDelay;
 
   final Set<int> _unsupported;
+
+  /// 设备的全部状态。
   DeviceStatus _status;
 
   final _decoder = FrameDecoder();
@@ -99,13 +109,37 @@ class SimulatedDsp implements ProtocolTransport {
   // ---------------------------------------------------------- 测试钩子
 
   /// 模拟设备上的物理按键：改变状态并主动上报 NOTIFY_STATE（第 6.1 节）。
-  void pressButtons({OutputMode? outputMode, int? volume, bool? muted}) {
+  void pressButtons({
+    Gain? gain,
+    bool? lineOut,
+    int? volume,
+    bool? muted,
+    WorkMode? workMode,
+  }) {
     if (volume != null) RangeError.checkValueInInterval(volume, 0, Protocol.maxVolume, 'volume');
-    _status = _status.copyWith(outputMode: outputMode, volume: volume, isMuted: muted);
-    _send(Frame(
-        seq: Protocol.notifySeq,
-        cmd: Cmd.notifyState,
-        payload: _status.encode()));
+    _status = _status.copyWith(
+        gain: gain, isLineOut: lineOut, volume: volume, isMuted: muted, workMode: workMode);
+    _notify();
+  }
+
+  /// 主动上报 NOTIFY_STATE，6 字节（6.1）。
+  void _notify() => _send(Frame(
+      seq: Protocol.notifySeq,
+      cmd: Cmd.notifyState,
+      payload: _status.encode()));
+
+  /// 模拟设备上的增益键：L → M → H → L 循环，不改 LO 模式，并上报 NOTIFY_STATE。
+  void pressGainKey() =>
+      pressButtons(gain: Gain.values[(_status.gain.index + 1) % Gain.values.length]);
+
+  /// 模拟设备上开关 LO：gain 保留原来的档位，并上报 NOTIFY_STATE。
+  void pressLoKey() => pressButtons(lineOut: !_status.isLineOut);
+
+  /// 模拟电量变化：低电量状态变了才上报 NOTIFY_STATE，同一状态不重复上报（6.1）。
+  void setLowBattery(bool low) {
+    if (_status.isLowBattery == low) return;
+    _status = _status.copyWith(isLowBattery: low);
+    _notify();
   }
 
   /// 模拟设备上的音量键：每按一次加减 [volumeKeyStep]（4），到 0 / 64 为止，并上报 NOTIFY_STATE。
@@ -116,6 +150,9 @@ class SimulatedDsp implements ProtocolTransport {
 
   /// 设备音量键每次改变的硬件音量。
   static const volumeKeyStep = 4;
+
+  /// 模拟在设备上切换工作模式 USB / 蓝牙：改变状态并上报 NOTIFY_STATE。
+  void switchWorkMode(WorkMode mode) => pressButtons(workMode: mode);
 
   /// 接下来 [times] 条请求不执行，直接回 [status]（如设备忙）。
   /// 回 [ProtocolStatus.checksumError] 时按第 7.1 节发 ERROR 帧。
@@ -186,12 +223,12 @@ class SimulatedDsp implements ProtocolTransport {
     final outOfRange = ProtocolStatus.outOfRange.code;
     switch (req.cmd) {
       case Cmd.setGain:
-        if (p.length != 1 || p[0] > 0x03) {
+        if (p.length != 1 || p[0] > 0x02) {
           _send(reply([outOfRange, ..._currentValues(req.cmd)]));
           return;
         }
-        // 增益和音量互相独立：只改输出模式（5.3）。
-        _status = _status.copyWith(outputMode: OutputModeCodec.decode(p[0]));
+        // 增益和音量互相独立，也不碰 LO 模式：只改 gain（5.3）。
+        _status = _status.copyWith(gain: GainCodec.decode(p[0]));
       case Cmd.setVolume:
         if (p.length != 1 || p[0] > Protocol.maxVolume) {
           _send(reply([outOfRange, ..._currentValues(req.cmd)]));
@@ -205,6 +242,20 @@ class SimulatedDsp implements ProtocolTransport {
         }
         // 静音和音量各自独立：不改变音量值（5.5）。
         _status = _status.copyWith(isMuted: p[0] == 1);
+      case Cmd.setWorkMode:
+        if (p.length != 1 || p[0] > 0x01) {
+          _send(reply([outOfRange, ..._currentValues(req.cmd)]));
+          return;
+        }
+        // 只切工作模式，其他状态不动（5.7）。
+        _status = _status.copyWith(workMode: WorkModeCodec.decode(p[0]));
+      case Cmd.setLoMode:
+        if (p.length != 1 || p[0] > 0x01) {
+          _send(reply([outOfRange, ..._currentValues(req.cmd)]));
+          return;
+        }
+        // 只切 LO 模式，gain 保留原来的档位（5.8）。
+        _status = _status.copyWith(isLineOut: LoModeCodec.decode(p[0]));
     }
     _send(reply([ProtocolStatus.success.code, ..._currentValues(req.cmd)]));
   }
@@ -215,21 +266,19 @@ class SimulatedDsp implements ProtocolTransport {
         Cmd.setGain,
         Cmd.setVolume,
         Cmd.setMute,
+        Cmd.setWorkMode,
+        Cmd.setLoMode,
       }.contains(cmd);
 
   /// 应答里状态码后面的字段（第 5 节）。
   List<int> _currentValues(int cmd) => switch (cmd) {
-        Cmd.getDeviceInfo => [
-            protocolVersion,
-            modelCode,
-            firmware.major,
-            firmware.minor,
-            firmware.patch,
-          ],
+        Cmd.getDeviceInfo => [reportedProtocolVersion, modelCode, WorkModeCodec.encode(_status.workMode)],
         Cmd.getState => _status.encode(),
-        Cmd.setGain => [OutputModeCodec.encode(_status.outputMode)],
+        Cmd.setGain => [GainCodec.encode(_status.gain)],
         Cmd.setVolume => [_status.volume],
         Cmd.setMute => [_status.isMuted ? 1 : 0],
+        Cmd.setWorkMode => [WorkModeCodec.encode(_status.workMode)],
+        Cmd.setLoMode => [LoModeCodec.encode(_status.isLineOut)],
         _ => const [],
       };
 

@@ -8,9 +8,9 @@ import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import '../theme/app_theme.dart';
 import '../viewmodels/auth_view_model.dart';
 import 'agreement_page.dart';
-import 'chat_page.dart';
+import 'support_entry.dart';
 
-/// 登录页（L-02 ~ L-04）。登录成功后用 pushReplacement 进入聊天页。
+/// 登录页（L-02 ~ L-04）。登录成功后用 pushReplacement 进入聊天页（管理员进会话列表）。
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
 
@@ -71,8 +71,9 @@ class _LoginPageState extends State<LoginPage> {
     final r = await action();
     if (!mounted) return;
     if (r.ok) {
+      // L-08：普通用户进自己的会话，管理员进会话列表。
       Navigator.of(context).pushReplacement(
-        MaterialPageRoute<void>(builder: (_) => const ChatPage()),
+        MaterialPageRoute<void>(builder: (_) => supportPageFor(context)),
       );
     } else if (r.message != null) {
       _toast(r.message!);

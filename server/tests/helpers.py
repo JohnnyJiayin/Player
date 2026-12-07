@@ -1,5 +1,6 @@
-"""测试工具：Apple 身份令牌签发、常用请求。"""
+"""测试工具：Apple 身份令牌签发、常用请求、WebSocket 收包。"""
 
+import asyncio
 import hashlib
 import json
 import time
@@ -10,6 +11,7 @@ import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 from httpx import AsyncClient
 from jwt.algorithms import RSAAlgorithm
+from websockets.asyncio.client import ClientConnection
 
 from app.services.apple import AppleKeyProvider
 from app.services.sms import RecordingSmsSender
@@ -76,3 +78,20 @@ async def sms_login(client: AsyncClient, sender: RecordingSmsSender, phone: str)
 
 def bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
+
+
+DELIVERY_DEADLINE = 2.0  # 双方在线时 2 秒内送达（U-02）
+
+
+async def recv_json(ws: ClientConnection, within: float = DELIVERY_DEADLINE) -> dict:
+    return json.loads(await asyncio.wait_for(ws.recv(), within))
+
+
+async def recv_type(ws: ClientConnection, type_: str, within: float = DELIVERY_DEADLINE) -> dict:
+    """在 within 秒内收到指定类型的推送（跳过其他类型）。"""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + within
+    while True:
+        msg = await recv_json(ws, max(0.01, deadline - loop.time()))
+        if msg["type"] == type_:
+            return msg

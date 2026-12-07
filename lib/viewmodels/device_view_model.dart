@@ -4,7 +4,8 @@ import 'package:flutter/foundation.dart';
 
 import '../models/device.dart';
 import '../models/device_state.dart';
-import '../models/output_mode.dart';
+import '../models/gain.dart';
+import '../models/work_mode.dart';
 import '../protocol/volume_scale.dart';
 import '../services/device_service.dart';
 
@@ -17,13 +18,22 @@ class DeviceViewModel extends ChangeNotifier {
   DeviceViewModel(this._service)
       : _devices = _service.devices,
         _current = _service.currentDevice,
-        _state = _service.state {
+        _state = _service.state,
+        _bluetooth = _service.bluetoothStatus {
     _subscriptions.addAll([
       _service.devicesStream.listen(_onDevices),
       _service.currentDeviceStream.listen(_onCurrentDevice),
       _service.stateStream.listen(_onState),
+      _service.bluetoothStatusStream.listen(_onBluetooth),
     ]);
+    _checkLowBattery();
   }
+
+  /// D-03 低电量横幅的文字。
+  static const lowBatteryMessage = '设备电量低，请及时充电';
+
+  /// C-06 的提示文字。
+  static const commandFailedMessage = '设置失败，请重试';
 
   /// 拖动时 setVolume 的最小调用间隔。
   static const volumeThrottle = Duration(milliseconds: 100);
@@ -37,6 +47,8 @@ class DeviceViewModel extends ChangeNotifier {
   List<Device> _devices;
   Device? _current;
   DeviceState _state;
+  BluetoothStatus _bluetooth;
+  final _commandFailures = StreamController<void>.broadcast();
 
   bool _isDraggingVolume = false;
   int? _pendingVolume;
@@ -58,24 +70,64 @@ class DeviceViewModel extends ChangeNotifier {
 
   bool get isOnline => _current?.isOnline ?? false;
 
+  /// 当前设备在线并且能控制（不是“需要升级固件”）。控制项是否可用看这个。
+  bool get canControl => _current?.canControl ?? false;
+
+  /// 当前设备在线但不能控制的原因（D-08）；没有问题时为 null。
+  DeviceProblem? get problem => _current?.problem;
+
+  /// 手机蓝牙的状态：关着或没权限时，界面上的提示文字不一样。
+  BluetoothStatus get bluetoothStatus => _bluetooth;
+
+  /// 指令失败（C-06）：每失败一次发一个事件，界面提示 [commandFailedMessage]。
+  /// 这时界面上的值已经恢复成设备当前的值。
+  Stream<void> get commandFailures => _commandFailures.stream;
+
   /// 一台设备都没有（没有在线设备，也没有历史设备）。
   bool get hasNoDevice => _devices.isEmpty && _current == null;
 
-  /// 没有任何在线设备（D-07：显示“请在系统蓝牙设置中连接设备”）。
+  /// 没有任何在线设备（D-07：显示“请打开播放器，并放在手机附近”）。
   bool get hasNoOnlineDevice => !_devices.any((d) => d.isOnline);
 
   DeviceState get state => _state;
-  OutputMode get outputMode => _state.outputMode;
+  /// 旋钮的档位 L / M / H。
+  Gain get gain => _state.gain;
+
+  /// 旋钮下方 LO 开关在 LO 一侧。
+  bool get isLineOut => _state.isLineOut;
+
+  /// 旋钮能不能转：设备能控制，并且在增益模式。LO 模式下旋钮置灰，和离线时一样（C-02）。
+  bool get canAdjustGain => canControl && !isLineOut;
   bool get isMuted => _state.isMuted;
 
-  /// 设备回传的音量，用来显示数值。
+  /// 工作模式（USB / 蓝牙），以设备回传为准（C-08）。
+  WorkMode get workMode => _state.workMode;
+
+  /// 当前设备能控制并且报了低电量：设备卡片显示低电量图标（D-03）。恢复正常后消失。
+  bool get isLowBattery => canControl && _state.isLowBattery;
+
+  /// 主页顶部的低电量横幅（D-03）。同一台设备每次连接只弹一次：
+  /// 用户关掉、电量恢复正常、切换到别的设备都会收起，这次连接里不会再弹；断开重连后再报低电量才会再弹。
+  bool get showLowBatteryBanner => _lowBatteryBanner;
+
+  bool _lowBatteryBanner = false;
+
+  /// 这次连接里已经弹过横幅的设备。设备离线时移除。
+  final Set<String> _lowBatteryWarned = {};
+
+  /// LO 模式下音量完全不能调：不显示数字，刻度窗指针停在设备里存的音量不动（不跳到 100），
+  /// 也不下发 SET_VOLUME。切回 L / M / H 后接着用原来的音量。
+  bool get isVolumeFixed => _state.isLineOut;
+
+  /// 用来显示的音量数值：设备回传的音量。
   int get volume => _state.volume;
 
-  /// 音量指针（滑块圆点 / 刻度窗指针）的位置。
-  int get sliderVolume => _pendingVolume ?? _state.volume;
+  /// 音量指针（滑块圆点 / 刻度窗指针）的位置。LO 模式下停在设备回传的音量，拖到一半的值作废。
+  int get sliderVolume =>
+      isVolumeFixed ? _state.volume : _pendingVolume ?? _state.volume;
 
-  /// 在线且未静音时才能调音量。
-  bool get canAdjustVolume => isOnline && !isMuted;
+  /// 能控制、未静音、且不是 LO 输出时才能调音量。
+  bool get canAdjustVolume => canControl && !isMuted && !isVolumeFixed;
 
   // ---------------------------------------------------------------- 设备
 
@@ -84,16 +136,41 @@ class DeviceViewModel extends ChangeNotifier {
     await _guard(_service.selectDevice(deviceId));
   }
 
-  // ---------------------------------------------------------------- 增益 / 静音
+  /// 重新找一遍设备：回到前台、打开设备列表时调用（D-01）。
+  Future<void> refresh() => _guard(_service.refresh());
 
-  /// 旋钮四档 L / M / H / LO。
-  void setOutputMode(OutputMode mode) {
-    if (!isOnline) return;
-    _guard(_service.setOutputMode(mode));
+  /// App 退到后台：停止查找设备。
+  void suspend() => _service.suspend();
+
+  // ---------------------------------------------------------------- 增益 / 静音 / 工作模式
+
+  /// 旋钮三档 L / M / H，只在增益模式 下能转（C-02）。
+  void setGain(Gain gain) {
+    if (!canAdjustGain) return;
+    _guard(_service.setGain(gain));
+  }
+
+  /// 旋钮下方的 LO 开关：下发 SET_LO_MODE，界面等设备回传后再变（C-02）。
+  void setLoMode(bool lineOut) {
+    if (!canControl || lineOut == isLineOut) return;
+    _guard(_service.setLoMode(lineOut));
+  }
+
+  /// 切换工作模式 USB / 蓝牙：下发 SET_WORK_MODE，界面等设备回传后再变（C-08）。
+  void setWorkMode(WorkMode mode) {
+    if (!canControl || mode == workMode) return;
+    _guard(_service.setWorkMode(mode));
+  }
+
+  /// 用户关掉低电量横幅。这次连接里不会再弹。
+  void dismissLowBatteryBanner() {
+    if (!_lowBatteryBanner) return;
+    _lowBatteryBanner = false;
+    notifyListeners();
   }
 
   void setMuted(bool muted) {
-    if (!isOnline) return;
+    if (!canControl) return;
     _guard(_service.setMuted(muted));
   }
 
@@ -121,7 +198,7 @@ class DeviceViewModel extends ChangeNotifier {
 
   /// 松手：取消节流中排队的值，再把最终值发一次。
   void onVolumeChangeEnd(double value) {
-    if (!isOnline || !_isDraggingVolume) return;
+    if (!canControl || !_isDraggingVolume) return;
     _isDraggingVolume = false;
     _cancelThrottle();
     final v = _toVolume(value);
@@ -173,8 +250,19 @@ class DeviceViewModel extends ChangeNotifier {
 
   void _sendVolume(int v) {
     _lastSentDeviceVolume = uiToDevice(v);
-    _guard(_service.setVolume(v));
+    final seq = ++_volumeSeq;
+    // 只有最后发出的那条音量指令失败，才把指针拉回设备当前值；
+    // 拖动中途某一条失败、后面的成功时，指针不动。
+    _guard(_service.setVolume(v), onFailed: () {
+      if (seq != _volumeSeq || _isDraggingVolume) return;
+      _pendingVolumeTimer?.cancel();
+      _pendingVolumeTimer = null;
+      _pendingVolume = null;
+    });
   }
+
+  /// 发出过的音量指令的编号，用来认出“最后一条”。
+  int _volumeSeq = 0;
 
   int _toVolume(double value) => value.round().clamp(0, 100);
 
@@ -191,18 +279,46 @@ class DeviceViewModel extends ChangeNotifier {
 
   void _onDevices(List<Device> devices) {
     _devices = devices;
+    // 离线（或已删除）的设备：下次连上算新的一次连接，低电量横幅可以再弹。
+    final online = {for (final d in devices) if (d.isOnline) d.id};
+    _lowBatteryWarned.removeWhere((id) => !online.contains(id));
     notifyListeners();
   }
 
   void _onCurrentDevice(Device? device) {
-    if (device?.id != _current?.id) _resetVolumeInteraction();
+    if (device?.id != _current?.id) {
+      _resetVolumeInteraction();
+      _lowBatteryBanner = false;
+    }
     _current = device;
-    if (!isOnline) _resetVolumeInteraction();
+    if (!canControl) {
+      _resetVolumeInteraction();
+      _lowBatteryBanner = false;
+      if (device != null && !device.isOnline) _lowBatteryWarned.remove(device.id);
+    }
+    notifyListeners();
+  }
+
+  /// D-03：当前设备报了低电量、这次连接还没弹过横幅时弹出；恢复正常时收起。
+  void _checkLowBattery() {
+    final id = _current?.id;
+    if (!isLowBattery || id == null) {
+      _lowBatteryBanner = false;
+      return;
+    }
+    if (_lowBatteryWarned.add(id)) _lowBatteryBanner = true;
+  }
+
+  void _onBluetooth(BluetoothStatus status) {
+    _bluetooth = status;
     notifyListeners();
   }
 
   void _onState(DeviceState state) {
     _state = state;
+    _checkLowBattery();
+    // 切到 LO（App 里切或设备上按键切）时，手上还没做完的音量操作作废。
+    if (isVolumeFixed) _resetVolumeInteraction();
     if (!_isDraggingVolume && _pendingVolume == state.volume) {
       _pendingVolume = null;
       _pendingVolumeTimer?.cancel();
@@ -211,23 +327,34 @@ class DeviceViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _guard(Future<void> call) async {
+  Future<void> _guard(Future<void> call, {VoidCallback? onFailed}) async {
     try {
       await call;
     } on DeviceOfflineException catch (e) {
       debugPrint('Device offline: $e');
+    } on DeviceCommandException catch (e) {
+      // C-06：Service 已经把设备当前的值重新推过来了，这里只通知界面提示。
+      debugPrint('Device command failed: $e');
+      if (_disposed) return;
+      onFailed?.call();
+      _commandFailures.add(null);
+      notifyListeners();
     } catch (e, st) {
       debugPrint('DeviceService call failed: $e\n$st');
     }
   }
 
+  bool _disposed = false;
+
   @override
   void dispose() {
+    _disposed = true;
     for (final s in _subscriptions) {
       s.cancel();
     }
     _cancelThrottle();
     _pendingVolumeTimer?.cancel();
+    _commandFailures.close();
     super.dispose();
   }
 }

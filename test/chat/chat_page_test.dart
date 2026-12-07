@@ -1,5 +1,7 @@
+import 'package:bt_remote/services/mock_auth_service.dart';
 import 'package:bt_remote/services/mock_chat_service.dart';
 import 'package:bt_remote/theme/app_theme.dart';
+import 'package:bt_remote/viewmodels/auth_view_model.dart';
 import 'package:bt_remote/viewmodels/chat_view_model.dart';
 import 'package:bt_remote/views/chat_page.dart';
 import 'package:flutter/material.dart';
@@ -10,8 +12,13 @@ void main() {
   testWidgets('消息一屏放得下时自动加载更早的；滑到顶部继续加载，没有更多后停止', (tester) async {
     final service = MockChatService(failureRate: 0, olderMessageCount: 40, pageSize: 15);
     final vm = ChatViewModel(service);
-    await tester.pumpWidget(ChangeNotifierProvider<ChatViewModel>.value(
-      value: vm,
+    final auth = MockAuthService(initialUser: MockAuthService.demoUser);
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider<ChatViewModel>.value(value: vm),
+        // 右上角的账号菜单要用。
+        ChangeNotifierProvider<AuthViewModel>(create: (_) => AuthViewModel(auth)),
+      ],
       child: MaterialApp(theme: AppTheme.dark, home: const ChatPage()),
     ));
     await tester.pump();

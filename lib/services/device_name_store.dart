@@ -33,16 +33,19 @@ class InMemoryDeviceNameStore implements DeviceNameStore {
 
 /// 用 shared_preferences 保存，卸载 App 前一直保留。
 class SharedPrefsDeviceNameStore implements DeviceNameStore {
-  SharedPrefsDeviceNameStore({Future<SharedPreferences>? prefs})
+  SharedPrefsDeviceNameStore({Future<SharedPreferences>? prefs, this.key = storageKey})
       : _prefs = prefs ?? SharedPreferences.getInstance();
 
   static const storageKey = 'device_local_names.v1';
+
+  /// 实际用的存储键。模拟设备用另一个键。
+  final String key;
 
   final Future<SharedPreferences> _prefs;
 
   @override
   Future<Map<String, String>> load() async {
-    final raw = (await _prefs).getString(storageKey);
+    final raw = (await _prefs).getString(key);
     if (raw == null) return {};
     final Object? decoded;
     try {
@@ -65,6 +68,6 @@ class SharedPrefsDeviceNameStore implements DeviceNameStore {
     } else {
       names[deviceId] = localName;
     }
-    await (await _prefs).setString(storageKey, jsonEncode(names));
+    await (await _prefs).setString(key, jsonEncode(names));
   }
 }

@@ -24,6 +24,10 @@ services:
       JWT_SECRET: ${JWT_SECRET:-dev-only-secret-change-me-0123456789abcdef}
       ENV: ${ENV:-development}
       SMS_PROVIDER: ${SMS_PROVIDER:-console}
+      ALIYUN_ACCESS_KEY_ID: ${ALIYUN_ACCESS_KEY_ID:-}
+      ALIYUN_ACCESS_KEY_SECRET: ${ALIYUN_ACCESS_KEY_SECRET:-}
+      ALIYUN_SMS_SIGN_NAME: ${ALIYUN_SMS_SIGN_NAME:-}
+      ALIYUN_SMS_TEMPLATE_CODE: ${ALIYUN_SMS_TEMPLATE_CODE:-}
       APPLE_BUNDLE_ID: ${APPLE_BUNDLE_ID:-com.example.btRemote}
     ports:
       - "8000:8000"

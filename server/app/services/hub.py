@@ -40,6 +40,16 @@ class ConnectionHub:
     async def send_to_admins(self, payload: dict[str, Any]) -> None:
         await self._send_all(set(self._admins), payload)
 
+    async def close_user(self, user_id: uuid.UUID, code: int) -> None:
+        """关掉某个账号的所有连接（账号注销后）。"""
+        targets = set(self._by_user.get(user_id, ()))
+        results = await asyncio.gather(
+            *(ws.close(code=code) for ws in targets), return_exceptions=True
+        )
+        for result in results:
+            if isinstance(result, Exception):
+                logger.info("关闭 WebSocket 失败，连接会在接收循环里清理：%s", result)
+
     async def _send_all(self, targets: set[WebSocket], payload: dict[str, Any]) -> None:
         if not targets:
             return

@@ -1,10 +1,17 @@
 import '../models/chat_message.dart';
+import '../models/conversation_summary.dart';
 
 /// 客服聊天的抽象。ViewModel 和 View 只能依赖这个类。
+///
+/// 普通用户只有一个会话（和客服的），[messages]、[sendMessage] 等都针对它。
+///
+/// 管理员有一个会话列表（[conversations]，M-01）；用 [openConversation] 打开其中一个之后，
+/// [messages]、[sendMessage]、[markAllRead] 等针对打开的这个会话，用法和普通用户一样（M-02）。
 abstract class ChatService {
-  /// 全部消息，按时间从旧到新。
+  /// 当前会话的全部消息，按时间从旧到新。管理员没有打开会话时为空。
   List<ChatMessage> get messages;
 
+  /// 主页红点用的未读数：普通用户是自己会话的未读数，管理员是所有会话未读数之和。
   int get unreadCount;
 
   Stream<List<ChatMessage>> get messagesStream;
@@ -28,8 +35,34 @@ abstract class ChatService {
   /// 重发一条失败的消息。
   Future<void> resendMessage(String messageId);
 
-  /// 把所有消息标记为已读。
+  /// 把当前会话的所有消息标记为已读。
   void markAllRead();
+
+  // ---------------------------------------------------------------- 管理员
+
+  /// 管理员的会话列表，按最新消息时间从新到旧；普通用户恒为空。
+  List<ConversationSummary> get conversations;
+
+  Stream<List<ConversationSummary>> get conversationsStream;
+
+  /// 会话列表是否还有下一页。
+  bool get hasMoreConversations;
+
+  /// 加载会话列表的下一页。
+  Future<void> loadMoreConversations();
+
+  /// 重新拉取会话列表（下拉刷新）。
+  Future<void> refreshConversations();
+
+  /// 管理员打开一个会话：之后 [messages] 等针对这个会话。
+  /// 调用后 [messages] 立刻切换（之前打开过的话先显示上次的内容），再从后端加载。
+  Future<void> openConversation(String conversationId);
+
+  /// 管理员离开会话页。
+  void closeConversation();
+
+  /// 有会话被删除（用户注销了账号）时发出会话 id。
+  Stream<String> get conversationDeletedStream;
 
   void dispose();
 }

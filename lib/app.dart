@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 
+import 'ble/simulated_ble_central.dart';
 import 'services/auth_service.dart';
 import 'services/chat_service.dart';
 import 'services/device_service.dart';
 import 'services/system_settings.dart';
 import 'theme/app_theme.dart';
+import 'viewmodels/admin_inbox_view_model.dart';
 import 'viewmodels/auth_view_model.dart';
 import 'viewmodels/chat_view_model.dart';
 import 'viewmodels/device_view_model.dart';
@@ -21,7 +23,11 @@ class BtRemoteApp extends StatelessWidget {
     required this.createAuthService,
     required this.createChatService,
     required this.createSystemSettings,
+    this.simulator,
   });
+
+  /// 用模拟设备运行时（`DEVICE=sim`）传进来，主页长按标题可以打开模拟器面板。
+  final SimulatedBleCentral? simulator;
 
   final DeviceService Function() createDeviceService;
   final AuthService Function() createAuthService;
@@ -47,6 +53,7 @@ class BtRemoteApp extends StatelessWidget {
           dispose: (_, s) => s.dispose(),
         ),
         Provider<SystemSettings>(create: (_) => createSystemSettings()),
+        Provider<SimulatedBleCentral?>.value(value: simulator),
         ChangeNotifierProvider<DeviceViewModel>(
           create: (c) => DeviceViewModel(c.read<DeviceService>()),
         ),
@@ -56,19 +63,58 @@ class BtRemoteApp extends StatelessWidget {
         ChangeNotifierProvider<ChatViewModel>(
           create: (c) => ChatViewModel(c.read<ChatService>()),
         ),
+        ChangeNotifierProvider<AdminInboxViewModel>(
+          create: (c) => AdminInboxViewModel(c.read<ChatService>()),
+        ),
       ],
-      child: MaterialApp(
-        title: '播放器遥控',
-        debugShowCheckedModeBanner: false,
-        // 固定深色，不跟随系统。
-        theme: AppTheme.dark,
-        darkTheme: AppTheme.dark,
-        themeMode: ThemeMode.dark,
-        locale: const Locale('zh', 'CN'),
-        supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        home: const HomePage(),
+      child: _DeviceLifecycle(
+        child: MaterialApp(
+          title: '播放器遥控',
+          debugShowCheckedModeBanner: false,
+          // 固定深色，不跟随系统。
+          theme: AppTheme.dark,
+          darkTheme: AppTheme.dark,
+          themeMode: ThemeMode.dark,
+          locale: const Locale('zh', 'CN'),
+          supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: const HomePage(),
+        ),
       ),
     );
   }
+}
+
+/// D-01：App 回到前台时重新找一遍设备（用户可能刚去系统设置里连了蓝牙）；
+/// 退到后台时停止查找，不在后台扫描。
+class _DeviceLifecycle extends StatefulWidget {
+  const _DeviceLifecycle({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_DeviceLifecycle> createState() => _DeviceLifecycleState();
+}
+
+class _DeviceLifecycleState extends State<_DeviceLifecycle> {
+  late final AppLifecycleListener _listener;
+
+  @override
+  void initState() {
+    super.initState();
+    final devices = context.read<DeviceViewModel>();
+    _listener = AppLifecycleListener(
+      onResume: devices.refresh,
+      onPause: devices.suspend,
+    );
+  }
+
+  @override
+  void dispose() {
+    _listener.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

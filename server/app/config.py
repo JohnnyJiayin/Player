@@ -15,11 +15,32 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://player:player@localhost:5432/player"
     jwt_secret: str = DEV_JWT_SECRET
     env: Literal["development", "test", "production"] = "development"
-    sms_provider: str = "console"
+    sms_provider: Literal["console", "aliyun"] = "console"
     apple_bundle_id: str = "com.example.btRemote"
+
+    # SMS_PROVIDER=aliyun 时必填（阿里云短信服务，#67）。AccessKey 用只有短信发送权限的 RAM 子账号。
+    aliyun_access_key_id: str = ""
+    aliyun_access_key_secret: str = ""
+    aliyun_sms_sign_name: str = ""
+    aliyun_sms_template_code: str = ""
+    aliyun_sms_endpoint: str = "https://dysmsapi.aliyuncs.com/"
 
     # 以下不是计划要求的环境变量，给测试留的口子，一般不用改。
     apple_keys_url: str = "https://appleid.apple.com/auth/keys"
+
+    @model_validator(mode="after")
+    def _check_sms(self) -> "Settings":
+        if self.sms_provider == "aliyun":
+            required = {
+                "ALIYUN_ACCESS_KEY_ID": self.aliyun_access_key_id,
+                "ALIYUN_ACCESS_KEY_SECRET": self.aliyun_access_key_secret,
+                "ALIYUN_SMS_SIGN_NAME": self.aliyun_sms_sign_name,
+                "ALIYUN_SMS_TEMPLATE_CODE": self.aliyun_sms_template_code,
+            }
+            missing = [name for name, value in required.items() if not value.strip()]
+            if missing:
+                raise ValueError(f"SMS_PROVIDER=aliyun 时必须设置：{'、'.join(missing)}")
+        return self
 
     @model_validator(mode="after")
     def _check_production(self) -> "Settings":

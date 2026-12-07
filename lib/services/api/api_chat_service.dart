@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../models/auth_user.dart';
 import '../../models/chat_message.dart';
+import '../../models/conversation_summary.dart';
 import '../auth_service.dart';
 import '../chat_service.dart';
 import 'api_client.dart';
@@ -17,8 +18,12 @@ import 'chat_socket.dart';
 /// - 发送：本机先生成 client_msg_id，消息以“发送中”出现；成功变“已发送”，失败变“失败”，
 ///   重发用同一个 client_msg_id（服务端去重，不会重复）
 /// - 列表按 client_msg_id 区分消息，WebSocket 回显的同一条消息只会更新，不会多出一条
-/// - WebSocket 断开后按 1、2、4、8…30 秒退避重连，连上后补拉断开期间的消息
+/// - WebSocket 断开后按 1、2、4、8…30 秒退避重连，连上后补拉断开期间的消息（N-04）
+/// - 心跳发出去之后到下一次心跳还没收到任何回应，就当连接已经断了，重新连（N-04）
 /// - 关闭码 4401（访问令牌无效）时先刷新令牌再连
+///
+/// 管理员（M-01 ~ M-03）：登录后取会话列表；WebSocket 上所有会话的新消息、未读数都会推过来，
+/// 用来更新列表。打开过的会话各自保留消息（包括发送失败的），再次打开时先显示再补拉。
 class ApiChatService implements ChatService {
   ApiChatService(
     this._client,
@@ -36,6 +41,9 @@ class ApiChatService implements ChatService {
 
   static const pageSize = 30;
 
+  /// 管理员会话列表每页条数。
+  static const conversationPageSize = 50;
+
   /// 重连后补拉消息时每页条数（接口上限）和最多页数。
   static const _catchUpPageSize = 50;
   static const _catchUpMaxPages = 5;
@@ -52,28 +60,39 @@ class ApiChatService implements ChatService {
   late final StreamSubscription<AuthUser?> _authSub;
   final _messagesController = StreamController<List<ChatMessage>>.broadcast();
   final _unreadController = StreamController<int>.broadcast();
+  final _conversationsController = StreamController<List<ConversationSummary>>.broadcast();
+  final _deletedController = StreamController<String>.broadcast();
 
   /// 每次登录/退出加一；异步操作回来时代数不对就丢弃结果。
   int _generation = 0;
   String? _userId;
-  String? _conversationId;
+  bool _isAdmin = false;
 
-  List<ChatMessage> _messages = const [];
+  /// 当前会话：普通用户是自己的会话（登录后一直有），管理员是打开的那个（没打开时为 null）。
+  _Thread? _active;
+
+  /// 管理员打开过的会话，按会话 id。
+  final Map<String, _Thread> _threads = {};
+
+  /// 上一次通知出去的未读数。
   int _unread = 0;
-  bool _hasMore = false;
-  bool _loadingHistory = false;
-  int _lastReadSent = 0;
+
+  List<ConversationSummary> _conversations = const [];
+  bool _hasMoreConversations = false;
+  bool _loadingConversations = false;
+  final Set<String> _fetchingSummaries = {};
 
   ChatSocket? _socket;
   StreamSubscription<dynamic>? _socketSub;
   Timer? _pingTimer;
+  bool _awaitingPong = false;
   Timer? _reconnectTimer;
   int _reconnectAttempt = 0;
   bool _authRetried = false;
   bool _disposed = false;
 
   @override
-  List<ChatMessage> get messages => _messages;
+  List<ChatMessage> get messages => _active?.messages ?? const [];
 
   @override
   int get unreadCount => _unread;
@@ -85,10 +104,22 @@ class ApiChatService implements ChatService {
   Stream<int> get unreadCountStream => _unreadController.stream;
 
   @override
-  bool get hasMoreHistory => _hasMore;
+  bool get hasMoreHistory => _active?.hasMore ?? false;
 
   @override
-  bool get isLoadingHistory => _loadingHistory;
+  bool get isLoadingHistory => _active?.loadingHistory ?? false;
+
+  @override
+  List<ConversationSummary> get conversations => _conversations;
+
+  @override
+  Stream<List<ConversationSummary>> get conversationsStream => _conversationsController.stream;
+
+  @override
+  bool get hasMoreConversations => _hasMoreConversations;
+
+  @override
+  Stream<String> get conversationDeletedStream => _deletedController.stream;
 
   // ---------------------------------------------------------------- 登录状态
 
@@ -98,6 +129,8 @@ class ApiChatService implements ChatService {
     _stop(notify: true);
     if (user == null) return;
     _userId = user.id;
+    _isAdmin = user.isAdmin;
+    if (!_isAdmin) _active = _Thread();
     final gen = _generation;
     unawaited(_syncLatest(gen));
     unawaited(_connect(gen));
@@ -106,48 +139,68 @@ class ApiChatService implements ChatService {
   void _stop({required bool notify}) {
     _generation++;
     _userId = null;
-    _conversationId = null;
-    _lastReadSent = 0;
+    _isAdmin = false;
     _reconnectAttempt = 0;
     _authRetried = false;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     _closeSocket();
-    final hadState = _messages.isNotEmpty || _unread != 0 || _hasMore || _loadingHistory;
-    _messages = const [];
-    _hasMore = false;
-    _loadingHistory = false;
-    _unread = 0;
-    if (notify && hadState) {
-      _emitMessages();
-      _unreadController.add(0);
-    }
+    final hadMessages = _active != null;
+    final hadConversations = _conversations.isNotEmpty || _hasMoreConversations;
+    _active = null;
+    _threads.clear();
+    _conversations = const [];
+    _hasMoreConversations = false;
+    _loadingConversations = false;
+    _fetchingSummaries.clear();
+    if (!notify) return;
+    if (hadMessages) _emitMessages();
+    if (hadConversations) _conversationsController.add(_conversations);
+    _setUnread(0);
   }
 
   // ---------------------------------------------------------------- 拉消息
 
-  Future<String> _ensureConversation(int gen) async {
-    final existing = _conversationId;
+  /// 会话 id。普通用户的要先问后端（没有就创建），顺带拿到未读数。
+  Future<String> _threadId(_Thread t, int gen) async {
+    final existing = t.id;
     if (existing != null) return existing;
     final json = await _client.get('/conversations/mine') as Map<String, dynamic>;
     _checkGeneration(gen);
-    _conversationId = json['id'] as String;
+    t.id = json['id'] as String;
     _setUnread(json['unread_count'] as int);
-    return _conversationId!;
+    return t.id!;
   }
 
-  /// 首次进入和每次重连后调用：取会话和未读数，再取最新的消息，补上断开期间漏掉的。
+  /// 首次进入和每次重连后调用：更新未读数（管理员是整个会话列表），
+  /// 再取当前会话最新的消息，补上断开期间漏掉的。
   Future<void> _syncLatest(int gen) async {
+    final t = _active;
     try {
-      final hadConversation = _conversationId != null;
-      final id = await _ensureConversation(gen);
-      if (hadConversation) {
+      if (_isAdmin) {
+        await _loadConversations(gen, reset: true);
+        _checkGeneration(gen);
+      } else if (t != null && t.id != null) {
         final conv = await _client.get('/conversations/mine') as Map<String, dynamic>;
         _checkGeneration(gen);
         _setUnread(conv['unread_count'] as int);
       }
+    } on _Stale {
+      return;
+    } on ApiException {
+      // 网络不通等：WebSocket 重连成功后会再补拉。
+      return;
+    }
+    // 管理员在拉会话列表的时候可能已经换了会话，以现在打开的为准。
+    final current = _active;
+    if (current != null) await _syncThread(current, gen);
+  }
 
-      final known = _newestServerId;
+  /// 取一个会话最新的消息，和本机已有的接上。
+  Future<void> _syncThread(_Thread t, int gen) async {
+    try {
+      final id = await _threadId(t, gen);
+      final known = t.newestServerId;
       final limit = known == null ? pageSize : _catchUpPageSize;
       final fetched = <ChatMessage>[];
       String? before;
@@ -175,12 +228,12 @@ class ApiChatService implements ChatService {
 
       if (known == null || !overlapped) {
         // 第一次加载，或断开太久补不上：直接换成最新的这几页（保留本机还没发出去的）。
-        _messages = _ordered([...fetched, ..._messages.where((m) => m.serverId == null)]);
-        _hasMore = hasMore;
+        t.messages = _ordered([...fetched, ...t.messages.where((m) => m.serverId == null)]);
+        t.hasMore = hasMore;
       } else {
-        _merge(fetched);
+        t.merge(fetched);
       }
-      _emitMessages();
+      _emitMessages(t);
     } on _Stale {
       return;
     } on ApiException {
@@ -190,27 +243,29 @@ class ApiChatService implements ChatService {
 
   @override
   Future<void> loadOlder() async {
-    final id = _conversationId;
-    final oldest = _messages.where((m) => m.serverId != null).firstOrNull;
-    if (_loadingHistory || !_hasMore || id == null || oldest == null) return;
+    final t = _active;
+    if (t == null) return;
+    final id = t.id;
+    final oldest = t.messages.where((m) => m.serverId != null).firstOrNull;
+    if (t.loadingHistory || !t.hasMore || id == null || oldest == null) return;
     final gen = _generation;
-    _loadingHistory = true;
-    _emitMessages();
+    t.loadingHistory = true;
+    _emitMessages(t);
     try {
       final json = await _client.get('/conversations/$id/messages', query: {
         'limit': '$pageSize',
         'before_id': oldest.serverId!,
       }) as Map<String, dynamic>;
       _checkGeneration(gen);
-      _merge(_parseMessages(json['messages']));
-      _hasMore = json['has_more'] as bool;
+      t.merge(_parseMessages(json['messages']));
+      t.hasMore = json['has_more'] as bool;
     } on _Stale {
       return;
     } on ApiException {
       // 失败就停在这里，下次滑到顶部再试。
     }
-    _loadingHistory = false;
-    _emitMessages();
+    t.loadingHistory = false;
+    _emitMessages(t);
   }
 
   // ---------------------------------------------------------------- 发送
@@ -218,7 +273,8 @@ class ApiChatService implements ChatService {
   @override
   Future<void> sendMessage(String text) async {
     final trimmed = text.trim();
-    if (trimmed.isEmpty || _userId == null) return;
+    final t = _active;
+    if (trimmed.isEmpty || _userId == null || t == null) return;
     final message = ChatMessage(
       id: _uuid.v4(),
       text: trimmed,
@@ -226,40 +282,45 @@ class ApiChatService implements ChatService {
       timestamp: DateTime.now(),
       status: MessageStatus.sending,
     );
-    _messages = [..._messages, message];
-    _emitMessages();
-    await _deliver(message);
+    t.messages = List.unmodifiable([...t.messages, message]);
+    _emitMessages(t);
+    await _deliver(t, message);
   }
 
   @override
   Future<void> resendMessage(String messageId) async {
-    final i = _indexOf(messageId);
-    if (i < 0 || _messages[i].status != MessageStatus.failed) return;
-    final message = _messages[i].copyWith(status: MessageStatus.sending);
-    _replaceAt(i, message);
-    _emitMessages();
-    await _deliver(message);
+    final t = _active;
+    if (t == null) return;
+    final i = t.indexOf(messageId);
+    if (i < 0 || t.messages[i].status != MessageStatus.failed) return;
+    final message = t.messages[i].copyWith(status: MessageStatus.sending);
+    t.replaceAt(i, message);
+    _emitMessages(t);
+    await _deliver(t, message);
   }
 
-  Future<void> _deliver(ChatMessage message) async {
+  Future<void> _deliver(_Thread t, ChatMessage message) async {
     final gen = _generation;
     try {
-      final id = await _ensureConversation(gen);
+      final id = await _threadId(t, gen);
       final json = await _client.post('/conversations/$id/messages', body: {
         'client_msg_id': message.id,
         'text': message.text,
       }) as Map<String, dynamic>;
       _checkGeneration(gen);
-      _merge([_parseMessage(json)]);
-      _emitMessages();
+      t.merge([_parseMessage(json)]);
+      _emitMessages(t);
+      // WebSocket 断着的时候收不到回显，会话列表靠这里更新。
+      if (_isAdmin) _onSummaryMessage(gen, json);
     } on _Stale {
       return;
     } on ApiException {
       if (gen != _generation) return;
-      final i = _indexOf(message.id);
-      if (i >= 0 && _messages[i].status == MessageStatus.sending) {
-        _replaceAt(i, _messages[i].copyWith(status: MessageStatus.failed));
-        _emitMessages();
+      // 发送失败的消息留在列表里，标成“失败”，可以重发（N-04）。
+      final i = t.indexOf(message.id);
+      if (i >= 0 && t.messages[i].status == MessageStatus.sending) {
+        t.replaceAt(i, t.messages[i].copyWith(status: MessageStatus.failed));
+        _emitMessages(t);
       }
     }
   }
@@ -268,22 +329,146 @@ class ApiChatService implements ChatService {
 
   @override
   void markAllRead() {
-    if (_unread != 0) _setUnread(0);
-    final id = _conversationId;
-    final newest = _newestServerId;
-    if (id == null || newest == null || newest <= _lastReadSent) return;
-    _lastReadSent = newest;
+    final t = _active;
+    if (t == null) return;
+    final id = t.id;
+    if (_isAdmin) {
+      if (id != null) _updateSummary(id, (s) => s.copyWith(unreadCount: 0));
+    } else {
+      _setUnread(0);
+    }
+    final newest = t.newestServerId;
+    if (id == null || newest == null || newest <= t.lastReadSent) return;
+    t.lastReadSent = newest;
     unawaited(_client
         .post('/conversations/$id/read', body: {'last_read_message_id': newest})
         .then<void>((_) {}, onError: (Object e) {
-      if (e is ApiException && _lastReadSent == newest) _lastReadSent = 0;
+      if (e is ApiException && t.lastReadSent == newest) t.lastReadSent = 0;
     }));
   }
 
   void _setUnread(int count) {
     if (count == _unread) return;
     _unread = count;
-    _unreadController.add(count);
+    if (!_disposed) _unreadController.add(count);
+  }
+
+  // ---------------------------------------------------------------- 管理员：会话列表
+
+  @override
+  Future<void> refreshConversations() => _loadConversations(_generation, reset: true);
+
+  @override
+  Future<void> loadMoreConversations() async {
+    if (!_hasMoreConversations) return;
+    await _loadConversations(_generation, reset: false);
+  }
+
+  Future<void> _loadConversations(int gen, {required bool reset}) async {
+    if (!_isAdmin || _loadingConversations) return;
+    _loadingConversations = true;
+    try {
+      final before = reset ? null : _conversations.lastOrNull?.lastMessageAt;
+      final json = await _client.get('/conversations', query: {
+        'limit': '$conversationPageSize',
+        'before': ?before?.toUtc().toIso8601String(),
+      }) as Map<String, dynamic>;
+      _checkGeneration(gen);
+      final page = [
+        for (final c in json['conversations'] as List<dynamic>)
+          _parseSummary(c as Map<String, dynamic>),
+      ];
+      final byId = {
+        if (!reset)
+          for (final c in _conversations) c.id: c,
+        for (final c in page) c.id: c,
+      };
+      _hasMoreConversations = json['has_more'] as bool;
+      _setConversations(byId.values);
+    } on _Stale {
+      return;
+    } on ApiException {
+      // 网络不通：保留现有列表，重连或下拉刷新时再拉。
+    }
+    _loadingConversations = false;
+  }
+
+  @override
+  Future<void> openConversation(String conversationId) async {
+    if (!_isAdmin || _userId == null) return;
+    final t = _threads.putIfAbsent(conversationId, () => _Thread(id: conversationId));
+    _active = t;
+    _emitMessages(t);
+    await _syncThread(t, _generation);
+  }
+
+  @override
+  void closeConversation() {
+    if (_isAdmin) _active = null;
+  }
+
+  /// 会话里有新消息：更新列表里这一行的摘要和时间；列表里没有的会话去后端取。
+  void _onSummaryMessage(int gen, Map<String, dynamic> message) {
+    final id = message['conversation_id'] as String;
+    final at = DateTime.parse(message['created_at'] as String).toLocal();
+    final known = _updateSummary(id, (s) {
+      final last = s.lastMessageAt;
+      if (last != null && last.isAfter(at)) return s;
+      return s.copyWith(lastMessageText: message['text'] as String, lastMessageAt: at);
+    });
+    if (!known) unawaited(_fetchSummary(gen, id));
+  }
+
+  Future<void> _fetchSummary(int gen, String id) async {
+    if (!_fetchingSummaries.add(id)) return;
+    try {
+      final json = await _client.get('/conversations/$id') as Map<String, dynamic>;
+      _checkGeneration(gen);
+      final summary = _parseSummary(json);
+      _setConversations([..._conversations.where((c) => c.id != id), summary]);
+    } on _Stale {
+      return;
+    } on ApiException {
+      // 下次刷新列表时会出现。
+    }
+    _fetchingSummaries.remove(id);
+  }
+
+  /// 改列表里的一行；列表里没有这个会话时返回 false。
+  bool _updateSummary(String id, ConversationSummary Function(ConversationSummary) change) {
+    final i = _conversations.indexWhere((c) => c.id == id);
+    if (i < 0) return false;
+    final updated = change(_conversations[i]);
+    if (updated != _conversations[i]) {
+      _setConversations([
+        for (final c in _conversations) c.id == id ? updated : c,
+      ]);
+    }
+    return true;
+  }
+
+  /// 按最新消息时间从新到旧排好，通知界面；未读总数跟着更新。
+  void _setConversations(Iterable<ConversationSummary> all) {
+    final epoch = DateTime.fromMillisecondsSinceEpoch(0);
+    final sorted = all.toList()
+      ..sort((a, b) => (b.lastMessageAt ?? epoch).compareTo(a.lastMessageAt ?? epoch));
+    _conversations = List.unmodifiable(sorted);
+    if (!_disposed) _conversationsController.add(_conversations);
+    _setUnread(_conversations.fold(0, (sum, c) => sum + c.unreadCount));
+  }
+
+  ConversationSummary _parseSummary(Map<String, dynamic> json) {
+    final user = json['user'] as Map<String, dynamic>;
+    final last = json['last_message'] as Map<String, dynamic>?;
+    final at = json['last_message_at'] as String?;
+    return ConversationSummary(
+      id: json['id'] as String,
+      userName: user['display_name'] as String,
+      phoneMasked: user['phone_masked'] as String?,
+      unreadCount: json['unread_count'] as int,
+      lastMessageText: last?['text'] as String?,
+      lastMessageAt: at == null ? null : DateTime.parse(at).toLocal(),
+    );
   }
 
   // ---------------------------------------------------------------- WebSocket
@@ -309,12 +494,22 @@ class ApiChatService implements ChatService {
       onError: (Object _) {},
       onDone: () => _onSocketDone(gen, socket),
     );
-    _pingTimer = Timer.periodic(pingInterval, (_) => _sendPing(socket));
+    _awaitingPong = false;
+    _pingTimer = Timer.periodic(pingInterval, (_) => _heartbeat(gen, socket));
     // 连上之后再拉一次：补上连接建立前（或断开期间）漏掉的消息。
     unawaited(_syncLatest(gen));
   }
 
-  void _sendPing(ChatSocket socket) {
+  /// 定时发心跳。上一次心跳到现在什么都没收到，说明连接已经不通了
+  /// （比如网络悄悄断了，系统还没通知），关掉重连。
+  void _heartbeat(int gen, ChatSocket socket) {
+    if (!identical(_socket, socket)) return;
+    if (_awaitingPong) {
+      _closeSocket();
+      _scheduleReconnect(gen);
+      return;
+    }
+    _awaitingPong = true;
     try {
       socket.send(jsonEncode({'type': 'ping'}));
     } catch (_) {
@@ -327,6 +522,7 @@ class ApiChatService implements ChatService {
     // 收到服务端的帧说明这次连接确实可用。
     _reconnectAttempt = 0;
     _authRetried = false;
+    _awaitingPong = false;
     final Map<String, dynamic> json;
     try {
       json = jsonDecode(data) as Map<String, dynamic>;
@@ -336,13 +532,36 @@ class ApiChatService implements ChatService {
     switch (json['type']) {
       case 'message.created':
         final message = json['message'] as Map<String, dynamic>;
-        if (_conversationId != null && message['conversation_id'] != _conversationId) return;
-        _merge([_parseMessage(message)]);
-        _emitMessages();
-      case 'unread.updated':
-        if (json['conversation_id'] == _conversationId) {
-          _setUnread(json['unread_count'] as int);
+        final id = message['conversation_id'] as String;
+        if (_isAdmin) {
+          // 打开过的会话直接更新消息；没打开过的等打开时再拉。
+          final t = _threads[id];
+          if (t != null) {
+            t.merge([_parseMessage(message)]);
+            _emitMessages(t);
+          }
+          _onSummaryMessage(gen, message);
+        } else {
+          final t = _active;
+          if (t == null || (t.id != null && t.id != id)) return;
+          t.merge([_parseMessage(message)]);
+          _emitMessages(t);
         }
+      case 'unread.updated':
+        final id = json['conversation_id'] as String;
+        final count = json['unread_count'] as int;
+        if (_isAdmin) {
+          _updateSummary(id, (s) => s.copyWith(unreadCount: count));
+        } else if (id == _active?.id) {
+          _setUnread(count);
+        }
+      case 'conversation.deleted':
+        // 用户注销了账号（L-07），会话和消息都没了。
+        final id = json['conversation_id'] as String;
+        if (!_isAdmin) return;
+        _threads.remove(id);
+        _setConversations(_conversations.where((c) => c.id != id));
+        if (!_disposed) _deletedController.add(id);
       default:
         break; // pong 等
     }
@@ -383,6 +602,7 @@ class ApiChatService implements ChatService {
   void _closeSocket() {
     _pingTimer?.cancel();
     _pingTimer = null;
+    _awaitingPong = false;
     _socketSub?.cancel();
     _socketSub = null;
     final s = _socket;
@@ -396,7 +616,8 @@ class ApiChatService implements ChatService {
         id: json['client_msg_id'] as String,
         serverId: json['id'] as String,
         text: json['text'] as String,
-        isFromMe: json['sender_id'] == _userId,
+        // 管理员共用同一个客服身份：别的管理员回的也算“我方”。
+        isFromMe: _isAdmin ? json['sender_role'] == 'admin' : json['sender_id'] == _userId,
         timestamp: DateTime.parse(json['created_at'] as String).toLocal(),
       );
 
@@ -404,46 +625,15 @@ class ApiChatService implements ChatService {
         for (final m in (list as List<dynamic>)) _parseMessage(m as Map<String, dynamic>),
       ];
 
-  /// 按 client_msg_id 合并：已有的更新（发送中 → 已发送），没有的插进去。
-  void _merge(List<ChatMessage> incoming) {
-    final byId = {for (final m in _messages) m.id: m};
-    for (final m in incoming) {
-      byId[m.id] = m;
-    }
-    _messages = _ordered(byId.values);
-  }
-
-  /// 服务端确认过的按服务端 id 排序；还没发出去的保持原顺序放在最后。
-  static List<ChatMessage> _ordered(Iterable<ChatMessage> all) {
-    final confirmed = all.where((m) => m.serverId != null).toList()
-      ..sort((a, b) => _serverIdOf(a)!.compareTo(_serverIdOf(b)!));
-    return List.unmodifiable([...confirmed, ...all.where((m) => m.serverId == null)]);
-  }
-
-  static int? _serverIdOf(ChatMessage m) => m.serverId == null ? null : int.parse(m.serverId!);
-
-  int? get _newestServerId {
-    for (var i = _messages.length - 1; i >= 0; i--) {
-      final id = _serverIdOf(_messages[i]);
-      if (id != null) return id;
-    }
-    return null;
-  }
-
-  int _indexOf(String id) => _messages.indexWhere((m) => m.id == id);
-
-  void _replaceAt(int i, ChatMessage m) {
-    final copy = [..._messages];
-    copy[i] = m;
-    _messages = List.unmodifiable(copy);
-  }
-
   void _checkGeneration(int gen) {
     if (gen != _generation || _disposed) throw const _Stale();
   }
 
-  void _emitMessages() {
-    if (!_disposed) _messagesController.add(_messages);
+  /// 通知界面消息变了。传了 [t] 时，只有它是当前会话才通知。
+  void _emitMessages([_Thread? t]) {
+    if (_disposed) return;
+    if (t != null && !identical(t, _active)) return;
+    _messagesController.add(messages);
   }
 
   @override
@@ -453,8 +643,58 @@ class ApiChatService implements ChatService {
     _stop(notify: false);
     _messagesController.close();
     _unreadController.close();
+    _conversationsController.close();
+    _deletedController.close();
   }
 }
+
+/// 一个会话在本机的状态。
+class _Thread {
+  _Thread({this.id});
+
+  /// 会话 id；普通用户的要等第一次问过后端才知道。
+  String? id;
+  List<ChatMessage> messages = const [];
+  bool hasMore = false;
+  bool loadingHistory = false;
+
+  /// 已经提交给后端的已读位置。
+  int lastReadSent = 0;
+
+  /// 按 client_msg_id 合并：已有的更新（发送中 → 已发送），没有的插进去。
+  void merge(List<ChatMessage> incoming) {
+    final byId = {for (final m in messages) m.id: m};
+    for (final m in incoming) {
+      byId[m.id] = m;
+    }
+    messages = _ordered(byId.values);
+  }
+
+  int? get newestServerId {
+    for (var i = messages.length - 1; i >= 0; i--) {
+      final id = _serverIdOf(messages[i]);
+      if (id != null) return id;
+    }
+    return null;
+  }
+
+  int indexOf(String id) => messages.indexWhere((m) => m.id == id);
+
+  void replaceAt(int i, ChatMessage m) {
+    final copy = [...messages];
+    copy[i] = m;
+    messages = List.unmodifiable(copy);
+  }
+}
+
+/// 服务端确认过的按服务端 id 排序；还没发出去的保持原顺序放在最后。
+List<ChatMessage> _ordered(Iterable<ChatMessage> all) {
+  final confirmed = all.where((m) => m.serverId != null).toList()
+    ..sort((a, b) => _serverIdOf(a)!.compareTo(_serverIdOf(b)!));
+  return List.unmodifiable([...confirmed, ...all.where((m) => m.serverId == null)]);
+}
+
+int? _serverIdOf(ChatMessage m) => m.serverId == null ? null : int.parse(m.serverId!);
 
 /// 登录状态已经变了，这次异步操作的结果作废。
 class _Stale implements Exception {

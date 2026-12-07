@@ -45,7 +45,10 @@ class ChatViewModel extends ChangeNotifier {
   /// 进入聊天页：清空未读；在页面内收到的新消息直接算已读。
   void enterChat() {
     _isViewing = true;
+    // 管理员每次进来的可能是不同的会话，以 Service 现在的为准。
+    _messages = _service.messages;
     _service.markAllRead();
+    _unreadCount = _service.unreadCount;
   }
 
   void leaveChat() {
@@ -63,15 +66,15 @@ class ChatViewModel extends ChangeNotifier {
 
   void _onMessages(List<ChatMessage> messages) {
     _messages = messages;
+    // 正在看的时候来了新消息（或者消息刚加载出来）：直接算已读。
+    if (_isViewing) _service.markAllRead();
     notifyListeners();
   }
 
   void _onUnread(int count) {
-    if (_isViewing && count > 0) {
-      _service.markAllRead();
-      return;
-    }
-    _unreadCount = count;
+    // 正在看的会话不留未读。管理员的未读数是所有会话之和，别的会话的照常显示。
+    if (_isViewing && count > 0) _service.markAllRead();
+    _unreadCount = _isViewing ? _service.unreadCount : count;
     notifyListeners();
   }
 

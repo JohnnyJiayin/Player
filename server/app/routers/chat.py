@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Query, Request, Response
@@ -5,7 +6,15 @@ from fastapi.responses import JSONResponse
 
 from app.deps import CurrentUser, SessionDep
 from app.models.chat import Conversation
-from app.schemas import ConversationOut, MessageOut, MessagePage, ReadIn, SendMessageIn
+from app.schemas import (
+    ConversationListOut,
+    ConversationOut,
+    ConversationSummaryOut,
+    MessageOut,
+    MessagePage,
+    ReadIn,
+    SendMessageIn,
+)
 from app.services import chat
 from app.services.hub import ConnectionHub
 
@@ -35,10 +44,35 @@ async def push_unread(hub: ConnectionHub, session, conv: Conversation, to_admins
         await hub.send_to_user(conv.user_id, payload)
 
 
+@router.get("/conversations")
+async def list_conversations(
+    user: CurrentUser,
+    session: SessionDep,
+    before: Annotated[datetime | None, Query()] = None,
+    limit: Annotated[int | None, Query()] = None,
+) -> ConversationListOut:
+    """管理员会话列表（M-01）：按最新消息时间从新到旧；普通用户 403。"""
+    page = await chat.list_conversations(session, user, before, limit)
+    return ConversationListOut(
+        conversations=[ConversationSummaryOut.of(s) for s in page.items],
+        has_more=page.has_more,
+    )
+
+
 @router.get("/conversations/mine")
 async def my_conversation(user: CurrentUser, session: SessionDep) -> ConversationOut:
     conv = await chat.get_or_create_own_conversation(session, user)
     return await _conversation_out(session, conv, viewer_is_admin=False)
+
+
+@router.get("/conversations/{conversation_id}")
+async def get_conversation(
+    conversation_id: str, user: CurrentUser, session: SessionDep
+) -> ConversationSummaryOut:
+    """管理员查单个会话（列表里的一行）；普通用户 403。"""
+    return ConversationSummaryOut.of(
+        await chat.get_conversation_summary(session, user, conversation_id)
+    )
 
 
 @router.get("/conversations/{conversation_id}/messages")

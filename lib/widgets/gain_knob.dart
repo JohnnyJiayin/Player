@@ -37,6 +37,7 @@ class GainKnobStyle {
   final Color knurl;
 
   /// 顶面指示线（禁用时改用 [track] 的颜色）。
+  /// 旋钮传了 `indicatorColors` 时以那里的颜色为准。
   final Color indicator;
 
   /// 同心圆拉丝纹理的亮纹 / 暗纹（绘制时只用 4%–8% 透明度）。
@@ -52,6 +53,7 @@ class GainKnobStyle {
   final Color gap;
 
   /// 当前档位的指示灯 / 当前档位的文字 / 其他档位的文字和圆点。
+  /// 旋钮传了 `indicatorColors` 时，指示灯以那里的颜色为准。
   final Color activeLabel;
   final Color activeText;
   final Color inactiveLabel;
@@ -68,7 +70,8 @@ class GainKnobStyle {
 /// * 拖动旋钮旋转，旋转量由手指相对圆心的角度变化计算；
 /// * 松手后带动画吸附到最近的档位，并给出触感反馈；
 /// * 点击档位标签直接转到该档位；
-/// * [selectedIndex] 是外部（设备回传）确认过的档位，对应标签高亮。
+/// * [selectedIndex] 是外部（设备回传）确认过的档位，对应标签高亮；
+/// * [indicatorColors] 给每个档位单独指定指示灯和指示线的颜色。
 ///
 /// 角度约定：0° 指向正上方，顺时针为正。档位均匀分布在
 /// [minAngle]..[maxAngle] 之间（默认 -105°..105°，偏上半圈，下方留白），
@@ -78,6 +81,7 @@ class GainKnob extends StatefulWidget {
     super.key,
     required this.labels,
     required this.selectedIndex,
+    this.indicatorColors,
     this.onChanged,
     this.enabled = true,
     this.size = 260,
@@ -85,12 +89,20 @@ class GainKnob extends StatefulWidget {
     this.maxAngle = 105,
     this.style = const GainKnobStyle(),
     this.semanticLabel = '增益',
-  });
+  }) : assert(
+          indicatorColors == null || indicatorColors.length == labels.length,
+          'indicatorColors 要和 labels 一一对应',
+        );
 
   /// 档位标签，从左到右。至少两个。
   final List<String> labels;
 
   final int selectedIndex;
+
+  /// 每个档位的指示灯（刻度弧上的圆点）和顶面指示线的颜色，和 [labels] 一一对应。
+  /// 指示灯用 [selectedIndex] 那一档的颜色；指示线跟着指针走，转到两档之间时颜色渐变过渡。
+  /// 不传时用 [style] 里的 `activeLabel` / `indicator`。
+  final List<Color>? indicatorColors;
 
   /// 用户选中新档位时回调（松手吸附或点击标签）。
   final ValueChanged<int>? onChanged;
@@ -99,6 +111,14 @@ class GainKnob extends StatefulWidget {
 
   /// 组件整体边长（含标签）。
   final double size;
+
+  /// 边长为 [size] 时，组件下沿什么都不画的那段高度：档位标签只在 L / M / H 处，
+  /// 底座下面留出的标签带是空的（扣掉底座投影）。下面的控件可以往上挪进这段。
+  static double emptyBottom(double size) {
+    final labelBand = size * 0.16;
+    final plinthRadius = size / 2 - labelBand;
+    return labelBand - plinthRadius * (0.05 + 0.16); // 投影下移 0.05，模糊约 2σ（σ = 0.08）
+  }
 
   final double minAngle;
   final double maxAngle;
@@ -114,6 +134,21 @@ class GainKnob extends StatefulWidget {
   }) {
     if (count <= 1) return (minAngle + maxAngle) / 2;
     return minAngle + (maxAngle - minAngle) * index / (count - 1);
+  }
+
+  /// 指针转到 [angle] 时指示线的颜色：正对某一档时就是那一档的颜色，
+  /// 两档之间按角度线性过渡。[colors] 每档一个。
+  static Color colorAtAngle(
+    double angle,
+    List<Color> colors, {
+    double minAngle = -105,
+    double maxAngle = 105,
+  }) {
+    if (colors.length == 1) return colors.first;
+    final t = ((angle - minAngle) / (maxAngle - minAngle)).clamp(0.0, 1.0) *
+        (colors.length - 1);
+    final lower = t.floor().clamp(0, colors.length - 2);
+    return Color.lerp(colors[lower], colors[lower + 1], t - lower)!;
   }
 
   /// 离 [angle] 最近的档位。
@@ -292,6 +327,8 @@ class _GainKnobState extends State<GainKnob>
     final style = widget.style;
     final selected = _clampedIndex(widget.selectedIndex);
 
+    final colors = widget.indicatorColors;
+
     final canIncrease = enabled && selected < _count - 1;
     final canDecrease = enabled && selected > 0;
 
@@ -326,6 +363,15 @@ class _GainKnobState extends State<GainKnob>
                     plinthRadius: plinthRadius,
                     enabled: enabled,
                     style: style,
+                    lampColor: colors?[selected] ?? style.activeLabel,
+                    indicatorColor: colors == null
+                        ? style.indicator
+                        : GainKnob.colorAtAngle(
+                            _angle,
+                            colors,
+                            minAngle: widget.minAngle,
+                            maxAngle: widget.maxAngle,
+                          ),
                   ),
                 ),
               ),
@@ -402,6 +448,8 @@ class _KnobPainter extends CustomPainter {
     required this.plinthRadius,
     required this.enabled,
     required this.style,
+    required this.lampColor,
+    required this.indicatorColor,
   });
 
   final double angle;
@@ -412,6 +460,12 @@ class _KnobPainter extends CustomPainter {
   final double plinthRadius;
   final bool enabled;
   final GainKnobStyle style;
+
+  /// 当前档位指示灯的颜色。
+  final Color lampColor;
+
+  /// 顶面指示线的颜色。
+  final Color indicatorColor;
 
   /// 把"0° 朝上、顺时针为正"的角度换成 Canvas 的弧度（0 在 3 点钟方向）。
   static double _canvasRad(double deg) => (deg - 90) * math.pi / 180;
@@ -451,7 +505,7 @@ class _KnobPainter extends CustomPainter {
     _paintIndicator(canvas, c, faceR);
   }
 
-  /// 档位刻度弧 + 每个档位的小圆点；当前档位的点是香槟金"指示灯"。
+  /// 档位刻度弧 + 每个档位的小圆点；当前档位的点是发光的"指示灯"。
   void _paintTrack(Canvas canvas, Offset c, double r) {
     final rect = Rect.fromCircle(center: c, radius: r);
     final start = _canvasRad(minAngle);
@@ -479,7 +533,7 @@ class _KnobPainter extends CustomPainter {
           p,
           8,
           Paint()
-            ..color = style.activeLabel.withValues(alpha: 0.55)
+            ..color = lampColor.withValues(alpha: 0.55)
             ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
         );
       }
@@ -490,7 +544,7 @@ class _KnobPainter extends CustomPainter {
           ..color = !enabled
               ? style.disabled
               : isSelected
-                  ? style.activeLabel
+                  ? lampColor
                   : style.inactiveLabel,
       );
     }
@@ -747,7 +801,7 @@ class _KnobPainter extends CustomPainter {
       _polar(c, angle, from),
       _polar(c, angle, to),
       Paint()
-        ..color = enabled ? style.indicator : style.track
+        ..color = enabled ? indicatorColor : style.track
         ..strokeWidth = width
         ..strokeCap = StrokeCap.round,
     );
@@ -762,5 +816,7 @@ class _KnobPainter extends CustomPainter {
       old.maxAngle != maxAngle ||
       old.plinthRadius != plinthRadius ||
       old.enabled != enabled ||
-      old.style != style;
+      old.style != style ||
+      old.lampColor != lampColor ||
+      old.indicatorColor != indicatorColor;
 }
