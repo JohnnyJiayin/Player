@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'connect_device_guide_test.dart' show FakeSystemSettings;
+import 'chat/fake_chat_files.dart';
 
 /// 旋钮下方的 LO 圆形按钮：按一下开，再按一下关。
 final loButton = find.byType(LoModeSwitch);
@@ -24,6 +25,7 @@ Widget _app({MockDeviceService Function()? device}) => BtRemoteApp(
       createAuthService: () => MockAuthService(initialUser: MockAuthService.demoUser),
       createChatService: (_) => MockChatService(failureRate: 0),
       createSystemSettings: FakeSystemSettings.new,
+      createChatFiles: FakeChatFiles.new,
     );
 
 void main() {

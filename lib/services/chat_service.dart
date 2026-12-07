@@ -8,6 +8,9 @@ import '../models/conversation_summary.dart';
 /// 管理员有一个会话列表（[conversations]，M-01）；用 [openConversation] 打开其中一个之后，
 /// [messages]、[sendMessage]、[markAllRead] 等针对打开的这个会话，用法和普通用户一样（M-02）。
 abstract class ChatService {
+  /// 单个图片 / 文件的大小上限，和后端的 ATTACHMENT_MAX_BYTES 一致（U-05）。
+  static const maxAttachmentBytes = 20 * 1024 * 1024;
+
   /// 当前会话的全部消息，按时间从旧到新。管理员没有打开会话时为空。
   List<ChatMessage> get messages;
 
@@ -32,8 +35,17 @@ abstract class ChatService {
   /// 之后通过 [messagesStream] 更新为 sent 或 failed。
   Future<void> sendMessage(String text);
 
-  /// 重发一条失败的消息。
+  /// 发送图片 / 文件（U-05）。[attachment] 是本机选好的文件（有 [ChatAttachment.localPath]，没有 id）。
+  /// 消息先以 [MessageStatus.sending] 出现，上传过程中更新 [ChatMessage.uploadProgress]，
+  /// 之后变成 sent 或 failed；失败后用 [resendMessage] 重发（已经传完的不会再传一遍）。
+  Future<void> sendAttachment(ChatAttachment attachment);
+
+  /// 重发一条失败的消息（文字、图片、文件都可以）。
   Future<void> resendMessage(String messageId);
+
+  /// 取附件的内容，返回本机文件路径：图片显示、文件打开都用它。
+  /// 自己发的直接用本机文件；别人发的下载一次，之后用缓存。失败抛异常。
+  Future<String> loadAttachment(ChatAttachment attachment);
 
   /// 把当前会话的所有消息标记为已读。
   void markAllRead();

@@ -1,12 +1,14 @@
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse
 
+from app.config import get_settings
 from app.deps import CurrentUser, SessionDep
-from app.models.chat import Conversation
+from app.models.chat import ATTACHMENT_IMAGE, Conversation
 from app.schemas import (
+    AttachmentOut,
     ConversationListOut,
     ConversationOut,
     ConversationSummaryOut,
@@ -15,10 +17,13 @@ from app.schemas import (
     ReadIn,
     SendMessageIn,
 )
-from app.services import chat
+from app.services import attachments, chat
 from app.services.hub import ConnectionHub
+from app.services.storage import Storage, get_storage
 
 router = APIRouter()
+
+StorageDep = Annotated[Storage, Depends(get_storage)]
 
 
 def _hub(request: Request) -> ConnectionHub:
@@ -97,7 +102,9 @@ async def send_message(
     session: SessionDep,
 ) -> JSONResponse:
     conv = await chat.get_accessible_conversation(session, user, conversation_id)
-    message, created = await chat.send_message(session, user, conv, body.client_msg_id, body.text)
+    message, created = await chat.send_message(
+        session, user, conv, body.client_msg_id, body.text, body.attachment_id
+    )
     out = MessageOut.of(message)
     if created:
         hub = _hub(request)
@@ -107,6 +114,46 @@ async def send_message(
         # 接收方的未读数变了。
         await push_unread(hub, session, conv, to_admins=not user.is_admin)
     return JSONResponse(out.model_dump(mode="json"), status_code=201 if created else 200)
+
+
+@router.post("/conversations/{conversation_id}/attachments", status_code=201)
+async def upload_attachment(
+    conversation_id: str,
+    request: Request,
+    user: CurrentUser,
+    session: SessionDep,
+    storage: StorageDep,
+) -> AttachmentOut:
+    """上传图片 / 文件（U-05），multipart 表单：
+
+    - file：文件内容
+    - kind：image（聊天里直接显示，只收 JPEG / PNG / GIF / WebP）或 file（任意文件），默认 file
+    - width、height：图片的宽高（像素），可选
+
+    返回附件信息；再发一条带 attachment_id 的消息，对方才看得到。
+    """
+    conv = await chat.get_accessible_conversation(session, user, conversation_id)
+    attachment = await attachments.upload(
+        request, session, storage, user, conv, get_settings().attachment_max_bytes
+    )
+    return AttachmentOut.of(attachment)
+
+
+@router.get("/attachments/{attachment_id}")
+async def download_attachment(
+    attachment_id: str, user: CurrentUser, session: SessionDep, storage: StorageDep
+) -> Response:
+    """下载图片 / 文件。普通用户只能下载自己会话里的。内容不会变，App 可以一直缓存。"""
+    attachment = await attachments.get_accessible(session, user, attachment_id)
+    response = storage.response(
+        attachment.storage_key,
+        attachment.filename,
+        attachment.content_type,
+        inline=attachment.kind == ATTACHMENT_IMAGE,
+    )
+    response.headers["Cache-Control"] = "private, max-age=31536000, immutable"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @router.post("/conversations/{conversation_id}/read", status_code=204)

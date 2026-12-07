@@ -9,6 +9,10 @@
 	</dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>用于连接并控制您的播放器</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>用于在客服聊天中发送图片</string>
+	<key>NSCameraUsageDescription</key>
+	<string>用于在客服聊天中拍照发送</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

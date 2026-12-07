@@ -60,9 +60,20 @@ class ChatViewModel extends ChangeNotifier {
     _service.sendMessage(text);
   }
 
+  /// 发送图片 / 文件（U-05）。超过大小上限的不发，返回 false（界面提示）。
+  bool sendAttachment(ChatAttachment attachment) {
+    if (attachment.size > ChatService.maxAttachmentBytes) return false;
+    _service.sendAttachment(attachment);
+    return true;
+  }
+
   void resend(String messageId) {
     _service.resendMessage(messageId);
   }
+
+  /// 取附件内容（本机文件路径），图片显示和文件打开用。失败抛异常。
+  Future<String> loadAttachment(ChatAttachment attachment) =>
+      _service.loadAttachment(attachment);
 
   void _onMessages(List<ChatMessage> messages) {
     _messages = messages;

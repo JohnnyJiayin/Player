@@ -54,6 +54,8 @@ TEST_DATABASE_URL=postgresql+asyncpg://player:player@localhost:55432/player_test
 | `ALIYUN_ACCESS_KEY_ID`、`ALIYUN_ACCESS_KEY_SECRET` | `SMS_PROVIDER=aliyun` 时必填：只有短信发送权限的 RAM 子账号的 AccessKey |
 | `ALIYUN_SMS_SIGN_NAME`、`ALIYUN_SMS_TEMPLATE_CODE` | `SMS_PROVIDER=aliyun` 时必填：审核通过的短信签名名称、验证码模板编号（`SMS_` 开头） |
 | `APPLE_BUNDLE_ID` | Apple 登录校验 `aud` 用的 Bundle ID |
+| `STORAGE_DIR` | 聊天图片和文件的存放目录，默认 `data/uploads`；Docker 里是 `/srv/data/uploads`（`uploads` 卷） |
+| `ATTACHMENT_MAX_BYTES` | 单个图片 / 文件的大小上限，默认 20MB |
 
 ## 生产环境：必须走 HTTPS / WSS
 
@@ -106,7 +108,8 @@ docker compose exec api python -m app.cli create-admin --phone 13800000000 --nam
 接口约定以 [wiki: Sprint 1 第 6 节](https://github.com/JohnnyJiayin/Player/wiki/Sprint-1) 为准，前缀 `/api/v1`，开发时可以看 `http://localhost:8000/docs`。
 
 - 账号：`/auth/sms/send`、`/auth/sms/login`、`/auth/apple/login`、`/auth/refresh`、`/auth/logout`、`/me`（GET 当前账号；DELETE 注销账号，L-07）
-- 聊天：`/conversations/mine`、`/conversations/{id}/messages`（GET 翻页、POST 发送）、`/conversations/{id}/read`
+- 聊天：`/conversations/mine`、`/conversations/{id}/messages`（GET 翻页、POST 发送）、`/conversations/{id}/read`、
+  `/conversations/{id}/attachments`（上传图片 / 文件）、`/attachments/{id}`（下载）
 - 管理员：`GET /conversations`（会话列表，M-01）、`GET /conversations/{id}`（列表里的一行）；普通用户调用返回 403
 - 实时推送：`/api/v1/ws?token=<访问令牌>`，推送 `message.created`、`unread.updated`、`conversation.deleted`（只发给管理员）；令牌无效时关闭码 4401；客户端每 25 秒发 `{"type":"ping"}`，60 秒没有任何消息服务端断开（关闭码 4408）
 
@@ -131,11 +134,34 @@ docker compose exec api python -m app.cli create-admin --phone 13800000000 --nam
 
 `unread_count` 是管理员这一侧的未读数（所有管理员共用一份已读状态，Q14）。还没发过消息的会话不在列表里。
 
+### 图片和文件（U-05）
+
+两步：先上传，再发一条引用它的消息。分开是为了上传能显示进度、失败重传，发消息仍按 `client_msg_id` 去重。
+
+1. `POST /conversations/{id}/attachments`，multipart 表单：`file`（内容）、`kind`（`image` / `file`，默认 `file`）、`width` / `height`（图片宽高，可选）。返回 201：
+
+   ```json
+   {"id": "…", "kind": "image", "filename": "IMG_0001.jpg", "content_type": "image/jpeg",
+    "size": 345678, "width": 1600, "height": 1200}
+   ```
+
+   - `image` 只收 JPEG / PNG / GIF / WebP（按文件头判断，不看扩展名），否则 400 `unsupported_image`；`file` 什么都收
+   - 超过 `ATTACHMENT_MAX_BYTES`（默认 20MB）返回 413 `file_too_large`；按 `Content-Length` 先判断，太大的请求体不接收
+   - 文件名去掉路径，最长 255 字
+
+2. `POST /conversations/{id}/messages`，`{"client_msg_id": "…", "attachment_id": "…"}`（不用传 `text`）。返回的消息 `type` 是 `image` / `file`，`text` 为空，`attachment` 是第 1 步返回的对象（`message.created` 推送、翻页、会话列表的 `last_message` 里都有）。附件必须是发送人自己在这个会话里上传的，否则 400 `invalid_attachment`；一个附件只能发一次，换 `client_msg_id` 再发返回 409 `attachment_in_use`。
+
+下载：`GET /attachments/{id}`，要带访问令牌。普通用户只能下载自己会话里的（别人的返回 404），管理员都能下载。图片 `Content-Disposition: inline`，文件 `attachment`；内容不会变，`Cache-Control: private, max-age=31536000, immutable`。
+
+存储：`app/services/storage.py` 的 `Storage` 接口，现在是 `LocalStorage`（服务器磁盘，Docker 里的 `uploads` 卷，要和数据库一起备份）。部署位置定了以后可以加阿里云 OSS 的实现，接口和 App 不用改。
+
+还没做：上传了但一直没发出去的附件（比如上传完 App 被杀掉）不会自动清理。
+
 ### 注销账号（Sprint 2，L-07）
 
 `DELETE /me`，成功返回 204：
 
-- 删除账号以及它的会话、会话里双方的全部消息、所有刷新令牌，不可恢复；访问令牌立刻失效
+- 删除账号以及它的会话、会话里双方的全部消息和图片 / 文件、所有刷新令牌，不可恢复；访问令牌立刻失效
 - 这个账号在线的 WebSocket 连接全部关闭（关闭码 4401）；在线的管理员收到 `{"type": "conversation.deleted", "conversation_id": "…"}`
 - 同一个手机号以后再登录会得到一个全新的账号
 - 验证码发送记录不删（它是短信限流的依据，否则反复注销就能绕过限流）

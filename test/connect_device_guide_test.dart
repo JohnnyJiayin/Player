@@ -11,6 +11,7 @@ import 'package:bt_remote/widgets/device_card.dart';
 import 'package:bt_remote/widgets/gain_knob.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'chat/fake_chat_files.dart';
 
 class FakeSystemSettings implements SystemSettings {
   /// 打开过几次系统蓝牙设置。
@@ -31,6 +32,7 @@ Widget _app(MockDeviceService devices, FakeSystemSettings settings) => BtRemoteA
       createAuthService: MockAuthService.new,
       createChatService: (_) => MockChatService(failureRate: 0),
       createSystemSettings: () => settings,
+      createChatFiles: FakeChatFiles.new,
     );
 
 void main() {

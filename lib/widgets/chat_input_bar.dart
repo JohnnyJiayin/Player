@@ -2,11 +2,14 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
 
-/// 聊天页底部的输入框 + 金色发送按钮。
+/// 聊天页底部：“+”（发图片 / 文件）、输入框、金色发送按钮。
 class ChatInputBar extends StatefulWidget {
-  const ChatInputBar({super.key, required this.onSend});
+  const ChatInputBar({super.key, required this.onSend, this.onAttach});
 
   final ValueChanged<String> onSend;
+
+  /// 点“+”：选图片或文件。不传就不显示“+”。
+  final VoidCallback? onAttach;
 
   @override
   State<ChatInputBar> createState() => _ChatInputBarState();
@@ -41,10 +44,21 @@ class _ChatInputBarState extends State<ChatInputBar> {
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+          padding: EdgeInsets.fromLTRB(widget.onAttach == null ? 12 : 4, 8, 8, 8),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
+              if (widget.onAttach != null)
+                IconButton(
+                  tooltip: '发送图片或文件',
+                  onPressed: () {
+                    _focusNode.unfocus();
+                    widget.onAttach!();
+                  },
+                  icon: const Icon(Icons.add_circle_outline_rounded),
+                  color: AppColors.gold,
+                  style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
+                ),
               Expanded(
                 child: TextField(
                   controller: _controller,

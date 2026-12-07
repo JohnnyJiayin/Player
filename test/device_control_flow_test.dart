@@ -23,6 +23,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'connect_device_guide_test.dart' show FakeSystemSettings;
+import 'chat/fake_chat_files.dart';
 
 const a = 'C0:49:EF:00:00:01';
 const b = 'C0:49:EF:00:00:02';
@@ -43,6 +44,7 @@ void main() {
       createAuthService: MockAuthService.new,
       createChatService: (_) => MockChatService(failureRate: 0),
       createSystemSettings: () => settings,
+      createChatFiles: FakeChatFiles.new,
     ));
     addTearDown(() async {
       await tester.pumpWidget(const SizedBox());

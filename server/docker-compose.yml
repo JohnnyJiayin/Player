@@ -29,6 +29,10 @@ services:
       ALIYUN_SMS_SIGN_NAME: ${ALIYUN_SMS_SIGN_NAME:-}
       ALIYUN_SMS_TEMPLATE_CODE: ${ALIYUN_SMS_TEMPLATE_CODE:-}
       APPLE_BUNDLE_ID: ${APPLE_BUNDLE_ID:-com.example.btRemote}
+      STORAGE_DIR: /srv/data/uploads
+    volumes:
+      # 聊天里的图片和文件，和数据库一样要持久化、要备份。
+      - uploads:/srv/data
     ports:
       - "8000:8000"
     depends_on:
@@ -37,3 +41,4 @@ services:
 
 volumes:
   pgdata:
+  uploads:

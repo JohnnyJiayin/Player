@@ -11,12 +11,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'connect_device_guide_test.dart' show FakeSystemSettings;
+import 'chat/fake_chat_files.dart';
 
 Widget _app({MockAuthService? auth}) => BtRemoteApp(
       createDeviceService: MockDeviceService.new,
       createAuthService: () => auth ?? MockAuthService(latency: Duration.zero),
       createChatService: (_) => MockChatService(failureRate: 0),
       createSystemSettings: FakeSystemSettings.new,
+      createChatFiles: FakeChatFiles.new,
     );
 
 Future<void> _openChat(WidgetTester tester) async {

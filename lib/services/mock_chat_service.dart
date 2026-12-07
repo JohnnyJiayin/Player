@@ -10,6 +10,7 @@ import 'chat_service.dart';
 /// 不连后端时用的聊天。
 ///
 /// 普通用户：预置几条历史消息；发送 1 秒后模拟客服自动回复。
+/// 图片 / 文件不真的上传：用 [uploadDuration] 模拟上传进度，之后和文字消息一样。
 /// 每次发送有 [failureRate] 的概率失败，用来演示"失败重发"。
 /// 另有 [olderMessageCount] 条更早的消息，滑到顶部时每次加载 [pageSize] 条。
 ///
@@ -23,6 +24,7 @@ class MockChatService implements ChatService {
     this.olderMessageCount = 40,
     this.pageSize = 15,
     this.historyLatency = const Duration(milliseconds: 500),
+    this.uploadDuration = const Duration(seconds: 1),
   }) : _random = random ?? Random() {
     final now = DateTime.now();
     _own = _buildOwnThread(now);
@@ -43,6 +45,9 @@ class MockChatService implements ChatService {
   final int olderMessageCount;
   final int pageSize;
   final Duration historyLatency;
+
+  /// 模拟上传一个附件要多久（分 10 步报进度）。
+  final Duration uploadDuration;
 
   static const _sendLatency = Duration(milliseconds: 600);
   static const _replyDelay = Duration(seconds: 1);
@@ -138,6 +143,23 @@ class MockChatService implements ChatService {
   }
 
   @override
+  Future<void> sendAttachment(ChatAttachment attachment) async {
+    final t = _active;
+    if (t == null || attachment.localPath == null) return;
+    final message = ChatMessage(
+      id: _newId(),
+      text: '',
+      isFromMe: true,
+      timestamp: DateTime.now(),
+      status: MessageStatus.sending,
+      attachment: attachment,
+    );
+    t.messages.add(message);
+    _emitMessages(t);
+    _uploadThenDeliver(t, message.id);
+  }
+
+  @override
   Future<void> resendMessage(String messageId) async {
     final t = _active;
     if (t == null) return;
@@ -145,7 +167,18 @@ class MockChatService implements ChatService {
     if (i < 0 || t.messages[i].status != MessageStatus.failed) return;
     t.messages[i] = t.messages[i].copyWith(status: MessageStatus.sending);
     _emitMessages(t);
-    _deliver(t, messageId);
+    if (t.messages[i].attachment?.id == null && t.messages[i].attachment != null) {
+      _uploadThenDeliver(t, messageId);
+    } else {
+      _deliver(t, messageId);
+    }
+  }
+
+  @override
+  Future<String> loadAttachment(ChatAttachment attachment) async {
+    final path = attachment.localPath;
+    if (path == null) throw StateError('Mock 里只有自己发的附件有内容');
+    return path;
   }
 
   @override
@@ -234,6 +267,23 @@ class MockChatService implements ChatService {
         _schedule(_replyDelay - _sendLatency, () => _autoReply(t));
       }
     });
+  }
+
+  /// 分 10 步报上传进度，传完给附件一个 id，再像文字消息一样发送。
+  void _uploadThenDeliver(_MockThread t, String id) {
+    const steps = 10;
+    for (var step = 1; step <= steps; step++) {
+      _schedule(uploadDuration * (step / steps), () {
+        final i = t.indexOf(id);
+        if (i < 0 || t.messages[i].status != MessageStatus.sending) return;
+        final m = t.messages[i];
+        t.messages[i] = step < steps
+            ? m.copyWith(uploadProgress: step / steps)
+            : m.copyWith(uploadProgress: 1, attachment: m.attachment!.copyWith(id: 'a$id'));
+        _emitMessages(t);
+        if (step == steps) _deliver(t, id);
+      });
+    }
   }
 
   void _autoReply(_MockThread t) {
@@ -381,7 +431,7 @@ class _MockThread {
       userName: userName,
       phoneMasked: phoneMasked,
       unreadCount: unread,
-      lastMessageText: last.text,
+      lastMessageText: last.preview,
       lastMessageAt: last.timestamp,
     );
   }

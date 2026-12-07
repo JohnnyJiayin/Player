@@ -30,18 +30,20 @@ class FakeAdminBackend {
     required bool fromUser,
     String? text,
     String? clientMsgId,
+    Map<String, dynamic>? attachment,
   }) {
     final conv = conversations[conversationId]!;
     final id = _nextId++;
-    final m = {
+    final m = <String, dynamic>{
       'id': '$id',
       'conversation_id': conversationId,
       'sender_id': fromUser ? 'user-of-$conversationId' : adminId,
       'sender_role': fromUser ? 'user' : 'admin',
       'client_msg_id': clientMsgId ?? 'cmid-$id',
-      'type': 'text',
-      'text': text ?? '消息 $id',
+      'type': attachment == null ? 'text' : attachment['kind'],
+      'text': attachment == null ? text ?? '消息 $id' : '',
       'created_at': DateTime.utc(2026, 1, 1).add(Duration(minutes: id)).toIso8601String(),
+      'attachment': attachment,
     };
     conv.messages.add(m);
     return m;

@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../connect_device_guide_test.dart' show FakeSystemSettings;
+import 'fake_chat_files.dart';
 
 /// 管理员界面（M-01 ~ M-03、L-08），跑在整套 App + Mock 服务上。
 Widget _app({MockAuthService? auth}) => BtRemoteApp(
@@ -17,6 +18,7 @@ Widget _app({MockAuthService? auth}) => BtRemoteApp(
       createAuthService: () => auth ?? MockAuthService(latency: Duration.zero),
       createChatService: (a) => MockChatService(auth: a, failureRate: 0),
       createSystemSettings: FakeSystemSettings.new,
+      createChatFiles: FakeChatFiles.new,
     );
 
 Widget _adminApp() => _app(

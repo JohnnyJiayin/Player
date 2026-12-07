@@ -41,6 +41,8 @@ key.properties
 # Server
 .env
 server/.venv/
+# 本地开发时聊天里上传的图片和文件（STORAGE_DIR 默认值）
+server/data/
 __pycache__/
 *.egg-info/
 .pytest_cache/

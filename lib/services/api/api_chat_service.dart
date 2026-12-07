@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
+import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../models/auth_user.dart';
@@ -22,6 +24,10 @@ import 'chat_socket.dart';
 /// - 心跳发出去之后到下一次心跳还没收到任何回应，就当连接已经断了，重新连（N-04）
 /// - 关闭码 4401（访问令牌无效）时先刷新令牌再连
 ///
+/// 图片 / 文件（U-05）：先上传（显示进度）拿到附件 id，再发一条带 attachment_id 的消息。
+/// 上传失败或发送失败都标成“失败”，重发时已经传完的不再传。别人发的附件第一次显示 / 打开时下载，
+/// 存在本机缓存目录里；退出登录时清掉。
+///
 /// 管理员（M-01 ~ M-03）：登录后取会话列表；WebSocket 上所有会话的新消息、未读数都会推过来，
 /// 用来更新列表。打开过的会话各自保留消息（包括发送失败的），再次打开时先显示再补拉。
 class ApiChatService implements ChatService {
@@ -32,8 +38,10 @@ class ApiChatService implements ChatService {
     Uuid? uuid,
     this.pingInterval = const Duration(seconds: 25),
     this.maxBackoff = const Duration(seconds: 30),
+    Future<Directory> Function()? cacheDirectory,
   })  : _connector = connect ?? connectWebSocket,
-        _uuid = uuid ?? const Uuid() {
+        _uuid = uuid ?? const Uuid(),
+        _cacheDirectory = cacheDirectory ?? getTemporaryDirectory {
     _authSub = _auth.userStream.listen(_onUser);
     final user = _auth.currentUser;
     if (user != null) _onUser(user);
@@ -56,6 +64,10 @@ class ApiChatService implements ChatService {
   final Uuid _uuid;
   final Duration pingInterval;
   final Duration maxBackoff;
+  final Future<Directory> Function() _cacheDirectory;
+
+  /// 正在下载的附件，按附件 id：同一个附件同时只下载一次。
+  final Map<String, Future<String>> _downloads = {};
 
   late final StreamSubscription<AuthUser?> _authSub;
   final _messagesController = StreamController<List<ChatMessage>>.broadcast();
@@ -138,6 +150,9 @@ class ApiChatService implements ChatService {
 
   void _stop({required bool notify}) {
     _generation++;
+    // 退出登录（或换了账号）：上一个账号聊天里的图片和文件不留在手机上。
+    if (_userId != null) unawaited(_clearAttachmentCache());
+    _downloads.clear();
     _userId = null;
     _isAdmin = false;
     _reconnectAttempt = 0;
@@ -288,6 +303,23 @@ class ApiChatService implements ChatService {
   }
 
   @override
+  Future<void> sendAttachment(ChatAttachment attachment) async {
+    final t = _active;
+    if (_userId == null || t == null || attachment.localPath == null) return;
+    final message = ChatMessage(
+      id: _uuid.v4(),
+      text: '',
+      isFromMe: true,
+      timestamp: DateTime.now(),
+      status: MessageStatus.sending,
+      attachment: attachment.copyWith(),
+    );
+    t.messages = List.unmodifiable([...t.messages, message]);
+    _emitMessages(t);
+    await _deliver(t, message);
+  }
+
+  @override
   Future<void> resendMessage(String messageId) async {
     final t = _active;
     if (t == null) return;
@@ -303,9 +335,13 @@ class ApiChatService implements ChatService {
     final gen = _generation;
     try {
       final id = await _threadId(t, gen);
+      var attachment = message.attachment;
+      if (attachment != null && attachment.id == null) {
+        attachment = await _upload(t, id, message, gen);
+      }
       final json = await _client.post('/conversations/$id/messages', body: {
         'client_msg_id': message.id,
-        'text': message.text,
+        if (attachment == null) 'text': message.text else 'attachment_id': attachment.id,
       }) as Map<String, dynamic>;
       _checkGeneration(gen);
       t.merge([_parseMessage(json)]);
@@ -314,7 +350,9 @@ class ApiChatService implements ChatService {
       if (_isAdmin) _onSummaryMessage(gen, json);
     } on _Stale {
       return;
-    } on ApiException {
+    } on Exception catch (e) {
+      // 网络、接口错误，或者要发的文件在本机已经找不到了。
+      if (e is! ApiException && e is! FileSystemException) rethrow;
       if (gen != _generation) return;
       // 发送失败的消息留在列表里，标成“失败”，可以重发（N-04）。
       final i = t.indexOf(message.id);
@@ -322,6 +360,93 @@ class ApiChatService implements ChatService {
         t.replaceAt(i, t.messages[i].copyWith(status: MessageStatus.failed));
         _emitMessages(t);
       }
+    }
+  }
+
+  /// 上传消息里的附件，返回带 id 的附件（同时更新列表里的这条消息）。
+  Future<ChatAttachment> _upload(_Thread t, String conversationId, ChatMessage message, int gen) async {
+    final a = message.attachment!;
+    final json = await _client.upload(
+      '/conversations/$conversationId/attachments',
+      filePath: a.localPath!,
+      filename: a.filename,
+      fields: {
+        'kind': a.isImage ? 'image' : 'file',
+        if (a.width != null) 'width': '${a.width}',
+        if (a.height != null) 'height': '${a.height}',
+      },
+      onProgress: (p) => _setUploadProgress(t, message.id, p, gen),
+    ) as Map<String, dynamic>;
+    _checkGeneration(gen);
+    final uploaded = a.copyWith(id: json['id'] as String);
+    final i = t.indexOf(message.id);
+    if (i >= 0) {
+      t.replaceAt(i, t.messages[i].copyWith(attachment: uploaded, uploadProgress: 1));
+      _emitMessages(t);
+    }
+    return uploaded;
+  }
+
+  /// 上传进度每涨 1% 才通知一次界面。
+  void _setUploadProgress(_Thread t, String messageId, double progress, int gen) {
+    if (gen != _generation) return;
+    final i = t.indexOf(messageId);
+    if (i < 0) return;
+    final m = t.messages[i];
+    if (m.status != MessageStatus.sending) return;
+    if (progress < 1 && progress - m.uploadProgress < 0.01) return;
+    t.replaceAt(i, m.copyWith(uploadProgress: progress));
+    _emitMessages(t);
+  }
+
+  // ---------------------------------------------------------------- 附件下载
+
+  @override
+  Future<String> loadAttachment(ChatAttachment attachment) async {
+    final local = attachment.localPath;
+    if (local != null && await File(local).exists()) return local;
+    final id = attachment.id;
+    if (id == null) throw const FileSystemException('附件还没有上传');
+    final pending = _downloads[id];
+    if (pending != null) return pending;
+    final download = _download(id, attachment.filename);
+    _downloads[id] = download;
+    try {
+      return await download;
+    } catch (_) {
+      // 失败的不留在表里，下次再试。
+      if (identical(_downloads[id], download)) _downloads.remove(id);
+      rethrow;
+    }
+  }
+
+  /// 下载到缓存目录：chat_attachments/<附件 id>/<文件名>。已经下载过的直接用。
+  Future<String> _download(String id, String filename) async {
+    final dir = Directory('${(await _cacheDirectory()).path}/$_cacheFolder/$id');
+    final file = File('${dir.path}/${_safeFilename(filename)}');
+    if (await file.exists()) return file.path;
+    final bytes = await _client.download('/attachments/$id');
+    await dir.create(recursive: true);
+    // 先写临时文件再改名：写到一半被打断时不会留下不完整的“缓存”。
+    final part = File('${file.path}.part');
+    await part.writeAsBytes(bytes, flush: true);
+    await part.rename(file.path);
+    return file.path;
+  }
+
+  static const _cacheFolder = 'chat_attachments';
+
+  static String _safeFilename(String name) {
+    final cleaned = name.replaceAll(RegExp(r'[/\\:\x00]'), '_').trim();
+    return cleaned.isEmpty || cleaned == '.' || cleaned == '..' ? 'file' : cleaned;
+  }
+
+  Future<void> _clearAttachmentCache() async {
+    try {
+      final dir = Directory('${(await _cacheDirectory()).path}/$_cacheFolder');
+      if (await dir.exists()) await dir.delete(recursive: true);
+    } catch (_) {
+      // 清不掉就算了，下次退出再清。
     }
   }
 
@@ -414,7 +539,7 @@ class ApiChatService implements ChatService {
     final known = _updateSummary(id, (s) {
       final last = s.lastMessageAt;
       if (last != null && last.isAfter(at)) return s;
-      return s.copyWith(lastMessageText: message['text'] as String, lastMessageAt: at);
+      return s.copyWith(lastMessageText: _parseMessage(message).preview, lastMessageAt: at);
     });
     if (!known) unawaited(_fetchSummary(gen, id));
   }
@@ -466,7 +591,7 @@ class ApiChatService implements ChatService {
       userName: user['display_name'] as String,
       phoneMasked: user['phone_masked'] as String?,
       unreadCount: json['unread_count'] as int,
-      lastMessageText: last?['text'] as String?,
+      lastMessageText: last == null ? null : _parseMessage(last).preview,
       lastMessageAt: at == null ? null : DateTime.parse(at).toLocal(),
     );
   }
@@ -619,7 +744,21 @@ class ApiChatService implements ChatService {
         // 管理员共用同一个客服身份：别的管理员回的也算“我方”。
         isFromMe: _isAdmin ? json['sender_role'] == 'admin' : json['sender_id'] == _userId,
         timestamp: DateTime.parse(json['created_at'] as String).toLocal(),
+        attachment: _parseAttachment(json['attachment']),
       );
+
+  static ChatAttachment? _parseAttachment(Object? json) {
+    if (json is! Map<String, dynamic>) return null;
+    return ChatAttachment(
+      id: json['id'] as String,
+      kind: json['kind'] == 'image' ? AttachmentKind.image : AttachmentKind.file,
+      filename: json['filename'] as String,
+      size: json['size'] as int,
+      contentType: json['content_type'] as String?,
+      width: json['width'] as int?,
+      height: json['height'] as int?,
+    );
+  }
 
   List<ChatMessage> _parseMessages(Object? list) => [
         for (final m in (list as List<dynamic>)) _parseMessage(m as Map<String, dynamic>),
@@ -662,10 +801,15 @@ class _Thread {
   int lastReadSent = 0;
 
   /// 按 client_msg_id 合并：已有的更新（发送中 → 已发送），没有的插进去。
+  /// 自己发的图片 / 文件保留本机文件路径，不用再下载一遍。
   void merge(List<ChatMessage> incoming) {
     final byId = {for (final m in messages) m.id: m};
     for (final m in incoming) {
-      byId[m.id] = m;
+      final local = byId[m.id]?.attachment?.localPath;
+      final a = m.attachment;
+      byId[m.id] = local != null && a != null && a.localPath == null
+          ? m.copyWith(attachment: a.copyWith(localPath: local))
+          : m;
     }
     messages = _ordered(byId.values);
   }

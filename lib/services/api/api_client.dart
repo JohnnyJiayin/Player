@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -44,12 +45,16 @@ class ApiClient {
     required TokenStore tokenStore,
     http.Client? httpClient,
     this.timeout = const Duration(seconds: 15),
+    this.transferTimeout = const Duration(minutes: 5),
   })  : _tokens = tokenStore,
         _http = httpClient ?? http.Client();
 
   /// 例如 http://10.0.2.2:8000（不含 /api/v1）。
   final Uri baseUrl;
   final Duration timeout;
+
+  /// 上传、下载图片和文件的超时（最大 20MB，慢网络下要久一点）。
+  final Duration transferTimeout;
   final TokenStore _tokens;
   final http.Client _http;
 
@@ -122,23 +127,75 @@ class ApiClient {
     Map<String, String>? query,
     bool auth = true,
   }) async {
+    final response = await _withAuth(
+      auth,
+      (token) => _raw(method, path, body: body, query: query, token: token),
+    );
+    return _decode(response);
+  }
+
+  /// 上传一个文件（multipart，字段名 file），返回解析后的 JSON。
+  /// [onProgress] 报告已经发出去的比例（0–1）。401 时刷新令牌后从头重传一次。
+  Future<dynamic> upload(
+    String path, {
+    required String filePath,
+    required String filename,
+    Map<String, String> fields = const {},
+    void Function(double progress)? onProgress,
+  }) async {
+    final response = await _withAuth(true, (token) async {
+      final multipart = http.MultipartRequest('POST', apiUri(path))
+        ..fields.addAll(fields)
+        ..files.add(await http.MultipartFile.fromPath('file', filePath, filename: filename));
+      final total = multipart.contentLength;
+      final body = multipart.finalize(); // 这一步才设置 Content-Type（带 boundary）
+      var sent = 0;
+      final request = _CountingRequest('POST', multipart.url, body, (n) {
+        sent += n;
+        onProgress?.call(total == 0 ? 1 : sent / total);
+      })
+        ..contentLength = total
+        ..headers.addAll(multipart.headers)
+        ..headers['Accept'] = 'application/json'
+        ..headers['Authorization'] = 'Bearer $token';
+      return _sendRaw(request, transferTimeout);
+    });
+    return _decode(response);
+  }
+
+  /// 下载（图片、文件），返回内容。失败抛 [ApiException]。
+  Future<Uint8List> download(String path) async {
+    final response = await _withAuth(true, (token) {
+      final request = http.Request('GET', apiUri(path))
+        ..headers['Authorization'] = 'Bearer $token';
+      return _sendRaw(request, transferTimeout);
+    });
+    if (response.statusCode >= 200 && response.statusCode < 300) return response.bodyBytes;
+    throw _errorOf(response);
+  }
+
+  /// 带上访问令牌发请求；收到 401 时刷新一次再重试（[attempt] 每次都要重新构造请求）。
+  Future<http.Response> _withAuth(
+    bool auth,
+    Future<http.Response> Function(String? token) attempt,
+  ) async {
     final usedToken = auth ? _session?.accessToken : null;
     if (auth && usedToken == null) throw _unauthorized();
 
-    var response = await _raw(method, path, body: body, query: query, token: usedToken);
+    var response = await attempt(usedToken);
     if (auth && response.statusCode == 401) {
       // 别的请求已经刷新过，直接用新令牌重试；否则刷新一次。
       final current = _session?.accessToken;
       final ok = current != null && current != usedToken ? true : await refresh();
       final retryToken = _session?.accessToken;
       if (!ok || retryToken == null) throw _unauthorized();
-      response = await _raw(method, path, body: body, query: query, token: retryToken);
+      response = await attempt(retryToken);
       if (response.statusCode == 401) {
         await clearSession();
         throw _unauthorized();
       }
     }
-    return _decode(response);
+    return response;
   }
 
   /// 用刷新令牌换新令牌。同时调用只会真正刷新一次。
@@ -177,6 +234,10 @@ class ApiClient {
       request.headers['Content-Type'] = 'application/json; charset=utf-8';
       request.body = jsonEncode(body);
     }
+    return _sendRaw(request, timeout);
+  }
+
+  Future<http.Response> _sendRaw(http.BaseRequest request, Duration timeout) async {
     try {
       final streamed = await _http.send(request).timeout(timeout);
       return await http.Response.fromStream(streamed).timeout(timeout);
@@ -221,5 +282,23 @@ class ApiClient {
   void dispose() {
     _sessionController.close();
     _http.close();
+  }
+}
+
+/// 请求体是一个现成的字节流，每发出去一块就回调一次（用来显示上传进度）。
+/// 字节流按需读取（发送方处理不过来时会暂停），所以进度和实际发送的速度一致。
+class _CountingRequest extends http.BaseRequest {
+  _CountingRequest(super.method, super.url, this._body, this._onChunk);
+
+  final Stream<List<int>> _body;
+  final void Function(int bytes) _onChunk;
+
+  @override
+  http.ByteStream finalize() {
+    super.finalize();
+    return http.ByteStream(_body.map((chunk) {
+      _onChunk(chunk.length);
+      return chunk;
+    }));
   }
 }
