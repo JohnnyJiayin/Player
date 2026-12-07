@@ -19,7 +19,7 @@ import 'protocol_transport.dart';
 /// - 音量 0–64，就是硬件内部音量；设备按键每次加减 4（协议 v0.3）。
 /// - 工作模式 USB / 蓝牙（SET_WORK_MODE），切换不影响其他字段。
 /// - 只报是否低电量，没有电量百分比；低电量状态变化时上报 NOTIFY_STATE（[setLowBattery]）。
-/// - 没有序列号（Q7），也没有固件版本号：GET_DEVICE_INFO 只回协议版本和型号（5.1）。
+/// - 没有序列号（Q7），也没有固件版本号：GET_DEVICE_INFO 回协议版本、型号和当前工作模式（5.1）。
 /// - 断电保存设置：[disconnect] 之后 [reconnect]，读到的还是原来的状态。
 ///
 /// 另有一组测试钩子：模拟按键上报、指定状态码、丢应答（超时）、传输出错、断开和重连。
@@ -272,7 +272,7 @@ class SimulatedDsp implements ProtocolTransport {
 
   /// 应答里状态码后面的字段（第 5 节）。
   List<int> _currentValues(int cmd) => switch (cmd) {
-        Cmd.getDeviceInfo => [reportedProtocolVersion, modelCode],
+        Cmd.getDeviceInfo => [reportedProtocolVersion, modelCode, WorkModeCodec.encode(_status.workMode)],
         Cmd.getState => _status.encode(),
         Cmd.setGain => [GainCodec.encode(_status.gain)],
         Cmd.setVolume => [_status.volume],

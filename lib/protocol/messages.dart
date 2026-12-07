@@ -88,42 +88,53 @@ void _expectLength(List<int> data, int length, String what) {
 
 // ---------------------------------------------------------------- 5.1 GET_DEVICE_INFO
 
-/// GET_DEVICE_INFO 应答的内容：协议版本和型号。设备没有固件版本号（2026-12-06 确认）。
+/// GET_DEVICE_INFO 应答的内容：协议版本、型号、工作模式（5.1）。
+/// 应答里没有固件版本号（2026-12-06 和硬件方确认）。
 @immutable
 class DeviceInfo {
   const DeviceInfo({
     required this.protocolVersion,
     required this.modelCode,
+    required this.workMode,
   });
 
-  /// 设备支持的协议版本。
+  /// 设备支持的协议版本。硬件每新增功能，协议版本号加 1，
+  /// 设备支持哪些功能按这个版本号判断（第 1 节）。
   final int protocolVersion;
 
   /// 原始型号编码；不是我方型号时 [model] 为 null。
   final int modelCode;
 
+  /// 设备当前的工作模式 USB / 蓝牙。
+  final WorkMode workMode;
+
   DeviceModel? get model => DeviceModel.fromCode(modelCode);
 
-  /// 应答数据去掉状态码之后的 2 字节：protocol, model（5.1）。
+  /// 应答数据去掉状态码之后的 3 字节：protocol, model, work_mode（5.1）。
   static DeviceInfo decode(List<int> data) {
-    _expectLength(data, 2, 'GET_DEVICE_INFO');
-    return DeviceInfo(protocolVersion: data[0], modelCode: data[1]);
+    _expectLength(data, 3, 'GET_DEVICE_INFO');
+    return DeviceInfo(
+      protocolVersion: data[0],
+      modelCode: data[1],
+      workMode: WorkModeCodec.decode(data[2]),
+    );
   }
 
-  List<int> encode() => [protocolVersion, modelCode];
+  List<int> encode() => [protocolVersion, modelCode, WorkModeCodec.encode(workMode)];
 
   @override
   bool operator ==(Object other) =>
       other is DeviceInfo &&
       other.protocolVersion == protocolVersion &&
-      other.modelCode == modelCode;
+      other.modelCode == modelCode &&
+      other.workMode == workMode;
 
   @override
-  int get hashCode => Object.hash(protocolVersion, modelCode);
+  int get hashCode => Object.hash(protocolVersion, modelCode, workMode);
 
   @override
   String toString() =>
-      'DeviceInfo(protocol: $protocolVersion, model: ${model?.displayName ?? modelCode})';
+      'DeviceInfo(protocol: $protocolVersion, model: ${model?.displayName ?? modelCode}, workMode: ${workMode.name})';
 }
 
 // ---------------------------------------------------------------- 5.2 GET_STATE

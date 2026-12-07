@@ -6,7 +6,8 @@ abstract final class Protocol {
   static const header0 = 0xA5;
   static const header1 = 0x5A;
 
-  /// App 实现的协议版本。
+  /// App 实现的协议版本。硬件每新增功能，协议版本号加 1；
+  /// 设备支持哪些功能按 GET_DEVICE_INFO 里的协议版本判断，不看固件版本（第 1 节）。
   static const version = 0x01;
 
   /// 单帧最长 20 字节 = 默认 MTU 23 − 3 字节 ATT 头（第 2 节）。

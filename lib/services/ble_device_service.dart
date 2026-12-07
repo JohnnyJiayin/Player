@@ -139,7 +139,7 @@ class BleDeviceService implements DeviceService {
   @override
   Stream<BluetoothStatus> get bluetoothStatusStream => _bluetoothController.stream;
 
-  /// 设备信息（协议版本、型号）；没握手成功过的设备为 null。给 U-06 用。
+  /// 设备信息（协议版本、型号、工作模式）；没握手成功过的设备为 null。给 U-06 用（最近使用的设备型号）。
   DeviceInfo? deviceInfoOf(String deviceId) => _entries[deviceId]?.info;
 
   // ---------------------------------------------------------------- 找设备
