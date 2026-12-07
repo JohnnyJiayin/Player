@@ -115,19 +115,16 @@ class DeviceViewModel extends ChangeNotifier {
   /// 这次连接里已经弹过横幅的设备。设备离线时移除。
   final Set<String> _lowBatteryWarned = {};
 
-  /// LO 模式下音量固定在 [lineOutVolume]，不能调：界面一律显示这个值，也不下发 SET_VOLUME。
-  /// 设备里存的音量不动，切回 L / M / H 后显示的还是原来的音量。
+  /// LO 模式下音量完全不能调：不显示数字，刻度窗指针停在设备里存的音量不动（不跳到 100），
+  /// 也不下发 SET_VOLUME。切回 L / M / H 后接着用原来的音量。
   bool get isVolumeFixed => _state.isLineOut;
 
-  /// LO 输出时界面显示的音量。
-  static const lineOutVolume = DeviceState.maxVolume;
+  /// 用来显示的音量数值：设备回传的音量。
+  int get volume => _state.volume;
 
-  /// 用来显示的音量数值：设备回传的音量；LO 输出时固定为 [lineOutVolume]。
-  int get volume => isVolumeFixed ? lineOutVolume : _state.volume;
-
-  /// 音量指针（滑块圆点 / 刻度窗指针）的位置。
+  /// 音量指针（滑块圆点 / 刻度窗指针）的位置。LO 模式下停在设备回传的音量，拖到一半的值作废。
   int get sliderVolume =>
-      isVolumeFixed ? lineOutVolume : _pendingVolume ?? _state.volume;
+      isVolumeFixed ? _state.volume : _pendingVolume ?? _state.volume;
 
   /// 能控制、未静音、且不是 LO 输出时才能调音量。
   bool get canAdjustVolume => canControl && !isMuted && !isVolumeFixed;

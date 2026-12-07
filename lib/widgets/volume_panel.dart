@@ -7,7 +7,8 @@ import 'radio_dial_volume.dart';
 ///
 /// [value] 是设备回传的音量（刻度窗上方居中的数字），[dialValue] 是刻度窗指针位置。
 /// 静音时刻度窗降到 35% 不透明度且不可拖动，数字换成 MUTE。
-/// [isFixed]（LO 输出，音量固定）时刻度窗同样变暗、不可拖动，数字照常显示。
+/// [isFixed]（LO 输出，音量固定）时刻度窗同样变暗、不可拖动，不显示数字（音量完全不能调，数字没有意义）；
+/// 数字那一行的高度保留，刻度窗不跳。
 /// 离线时的整体置灰由外层处理。
 class VolumePanel extends StatelessWidget {
   const VolumePanel({
@@ -66,19 +67,21 @@ class VolumePanel extends StatelessWidget {
                             fontWeight: FontWeight.w500,
                           ),
                         )
-                      : AnimatedDefaultTextStyle(
-                          key: const ValueKey('value'),
-                          duration: const Duration(milliseconds: 180),
-                          style: TextStyle(
-                            color: value > warningAbove
-                                ? AppColors.volumeWarning
-                                : AppColors.volumeNormal,
-                            fontSize: 22,
-                            fontWeight: FontWeight.w300,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                          child: Text('$value'),
-                        ),
+                      : isFixed
+                          ? const SizedBox.shrink(key: ValueKey('fixed'))
+                          : AnimatedDefaultTextStyle(
+                              key: const ValueKey('value'),
+                              duration: const Duration(milliseconds: 180),
+                              style: TextStyle(
+                                color: value > warningAbove
+                                    ? AppColors.volumeWarning
+                                    : AppColors.volumeNormal,
+                                fontSize: 22,
+                                fontWeight: FontWeight.w300,
+                                fontFeatures: const [FontFeature.tabularFigures()],
+                              ),
+                              child: Text('$value'),
+                            ),
                 ),
               ],
             ),

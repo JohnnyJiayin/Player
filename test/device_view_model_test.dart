@@ -206,7 +206,7 @@ void main() {
     service.dispose();
   });
 
-  testWidgets('LO 模式：音量固定显示 100，不能调，也不下发 SET_VOLUME；切回后显示设备原来的音量',
+  testWidgets('LO 模式：音量停在设备里的值（不跳到 100），不能调，也不下发 SET_VOLUME；切回后接着用原来的音量',
       (tester) async {
     final service = _RecordingDeviceService();
     final vm = DeviceViewModel(service);
@@ -222,8 +222,8 @@ void main() {
     expect(vm.canAdjustGain, isFalse, reason: 'LO 模式下旋钮置灰');
     expect(vm.isVolumeFixed, isTrue);
     expect(vm.canAdjustVolume, isFalse);
-    expect(vm.volume, 100);
-    expect(vm.sliderVolume, 100);
+    expect(vm.volume, 30, reason: '设备里存的音量，不跳到 100');
+    expect(vm.sliderVolume, 30, reason: '拖到一半的 60 作废，指针回到设备的音量');
     vm.onVolumeChanged(70);
     vm.onVolumeChangeEnd(70);
     await tester.pump(DeviceViewModel.volumeThrottle);
@@ -234,8 +234,8 @@ void main() {
     vm.onVolumeChangeEnd(40);
     await tester.pump(const Duration(seconds: 1));
     expect(service.volumeCalls, [60]);
-    expect(vm.volume, 100);
-    expect(vm.sliderVolume, 100);
+    expect(vm.volume, 30);
+    expect(vm.sliderVolume, 30);
 
     // 切回增益档：显示设备里原来的音量，又能调了。
     service.push(lo.copyWith(isLineOut: false));

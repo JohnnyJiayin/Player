@@ -112,6 +112,14 @@ class GainKnob extends StatefulWidget {
   /// 组件整体边长（含标签）。
   final double size;
 
+  /// 边长为 [size] 时，组件下沿什么都不画的那段高度：档位标签只在 L / M / H 处，
+  /// 底座下面留出的标签带是空的（扣掉底座投影）。下面的控件可以往上挪进这段。
+  static double emptyBottom(double size) {
+    final labelBand = size * 0.16;
+    final plinthRadius = size / 2 - labelBand;
+    return labelBand - plinthRadius * (0.05 + 0.16); // 投影下移 0.05，模糊约 2σ（σ = 0.08）
+  }
+
   final double minAngle;
   final double maxAngle;
   final GainKnobStyle style;

@@ -9,16 +9,12 @@ class ToggleSegment<T> {
     required this.value,
     required this.label,
     this.icon,
-    this.slashed = false,
     String? semanticLabel,
   }) : semanticLabel = semanticLabel ?? label;
 
   final T value;
   final String label;
   final IconData? icon;
-
-  /// 文字上画一道斜杠（左上到右下），表示“关”，和静音图标的斜杠一个意思。
-  final bool slashed;
 
   /// 读屏读的文字，默认就是 [label]。
   final String semanticLabel;
@@ -111,15 +107,12 @@ class _Segment extends StatelessWidget {
                   Icon(icon, size: 18, color: color),
                   const SizedBox(width: 6),
                 ],
-                CustomPaint(
-                  foregroundPainter: segment.slashed ? _SlashPainter(color) : null,
-                  child: Text(
-                    segment.label,
-                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                          color: color,
-                          letterSpacing: 1,
-                        ),
-                  ),
+                Text(
+                  segment.label,
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: color,
+                        letterSpacing: 1,
+                      ),
                 ),
               ],
             ),
@@ -128,23 +121,4 @@ class _Segment extends StatelessWidget {
       ),
     );
   }
-}
-
-/// 从左上到右下的一道斜杠，盖在文字上。
-class _SlashPainter extends CustomPainter {
-  const _SlashPainter(this.color);
-
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..strokeWidth = 1.6
-      ..strokeCap = StrokeCap.round;
-    canvas.drawLine(const Offset(-2, -1), Offset(size.width + 2, size.height + 1), paint);
-  }
-
-  @override
-  bool shouldRepaint(_SlashPainter old) => old.color != color;
 }

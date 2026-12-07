@@ -28,6 +28,9 @@ import 'support_entry.dart';
 class HomePage extends StatelessWidget {
   const HomePage({super.key});
 
+  /// 旋钮下沿到 LO 按钮的距离。
+  static const double _knobToLoGap = 4;
+
   /// 旋钮三档，从左到右 L / M / H：L 在最左，M 在正中，H 在最右（C-02）。
   static final List<String> _gainLabels = [
     for (final g in Gain.values) g.label,
@@ -120,7 +123,7 @@ class HomePage extends StatelessWidget {
 
   /// 工作模式（蓝牙 / USB）、增益旋钮和下方的 LO 开关、静音、音量。
   /// 设备离线时全部置灰，点击提示“设备已离线”（C-07）。
-  /// LO 模式下旋钮置灰不能转（和离线时一样），音量固定 100，刻度窗变暗、不能拖。
+  /// LO 模式下旋钮置灰不能转（和离线时一样），音量不显示数字，刻度窗指针停在原来的音量、变暗、不能拖。
   List<Widget> _controls(DeviceViewModel vm) {
     final offline = !vm.canControl;
     return [
@@ -136,41 +139,55 @@ class HomePage extends StatelessWidget {
           ),
         ),
       ),
-      // 旋钮占据剩余空间，按可用宽高取较小值，保证小屏也放得下，无需滚动
-      // （滚动视图会和旋钮的拖动手势抢手势）。
+      // 旋钮和紧贴在下面的 LO 按钮一起占据剩余空间、整体居中。旋钮按可用宽高取较小值，
+      // 保证小屏也放得下，无需滚动（滚动视图会和旋钮的拖动手势抢手势）。
       Expanded(
         child: LayoutBuilder(
           builder: (context, constraints) {
             final size = math.min(
-              math.min(constraints.maxWidth, constraints.maxHeight),
+              math.min(
+                constraints.maxWidth,
+                constraints.maxHeight - LoModeSwitch.size - _knobToLoGap,
+              ),
               320.0,
             );
             return Center(
-              child: OfflineGuard(
-                isOffline: offline,
-                child: GainKnob(
-                  size: size,
-                  labels: _gainLabels,
-                  indicatorColors: _gainColors,
-                  selectedIndex: vm.gain.index,
-                  enabled: vm.canAdjustGain,
-                  onChanged: (i) => vm.setGain(Gain.values[i]),
-                ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // 旋钮底下那段空白不占位置，LO 按钮紧贴底座。
+                  Align(
+                    alignment: Alignment.topCenter,
+                    heightFactor: 1 - GainKnob.emptyBottom(size) / size,
+                    child: OfflineGuard(
+                      isOffline: offline,
+                      child: GainKnob(
+                        size: size,
+                        labels: _gainLabels,
+                        indicatorColors: _gainColors,
+                        selectedIndex: vm.gain.index,
+                        enabled: vm.canAdjustGain,
+                        onChanged: (i) => vm.setGain(Gain.values[i]),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: _knobToLoGap),
+                  // C-02：旋钮下方的 LO 圆形按钮，按一下开、再按一下关。
+                  OfflineGuard(
+                    isOffline: offline,
+                    child: _Dimmed(
+                      dimmed: offline,
+                      child: LoModeSwitch(
+                        value: vm.isLineOut,
+                        enabled: !offline,
+                        onChanged: vm.setLoMode,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             );
           },
-        ),
-      ),
-      // C-02：旋钮下方的 LO 开关（LO / 带斜杠的 LO）。
-      OfflineGuard(
-        isOffline: offline,
-        child: _Dimmed(
-          dimmed: offline,
-          child: LoModeSwitch(
-            value: vm.isLineOut,
-            enabled: !offline,
-            onChanged: vm.setLoMode,
-          ),
         ),
       ),
       const SizedBox(height: 12),

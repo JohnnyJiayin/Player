@@ -15,9 +15,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'connect_device_guide_test.dart' show FakeSystemSettings;
 
-/// 旋钮下方 LO 开关的两段：LO、带斜杠的 LO。
-final loOn = find.descendant(of: find.byType(LoModeSwitch), matching: find.byKey(const ValueKey<Object?>(true)));
-final loOff = find.descendant(of: find.byType(LoModeSwitch), matching: find.byKey(const ValueKey<Object?>(false)));
+/// 旋钮下方的 LO 圆形按钮：按一下开，再按一下关。
+final loButton = find.byType(LoModeSwitch);
 
 Widget _app({MockDeviceService Function()? device}) => BtRemoteApp(
       createDeviceService: device ?? MockDeviceService.new,
@@ -34,7 +33,7 @@ void main() {
     expect(find.text('FORMS'), findsOneWidget);
     expect(find.text('已连接'), findsOneWidget);
     expect(find.byType(MuteSwitch), findsOneWidget);
-    expect(find.text('LO'), findsNWidgets(2), reason: '旋钮下方开关的两段：LO、带斜杠的 LO');
+    expect(find.text('LO'), findsOneWidget, reason: '旋钮下方的 LO 圆形按钮');
     expect(find.byType(RadioDialVolume), findsOneWidget);
     expect(find.text('50'), findsOneWidget);
     expect(find.text('增益'), findsNothing);
@@ -190,22 +189,16 @@ void main() {
     expect(find.descendant(of: knob, matching: find.text('LO')), findsNothing);
 
     final lo = find.byType(LoModeSwitch);
-    expect(tester.getTopLeft(lo).dy, greaterThan(tester.getBottomLeft(knob).dy - 1));
+    // LO 按钮挪进旋钮底下那段空白，紧贴底座，但不压到底座上。
+    final knobSize = tester.widget<GainKnob>(knob).size;
+    final knobBottom = tester.getBottomLeft(knob).dy;
+    expect(tester.getTopLeft(lo).dy, greaterThan(knobBottom - GainKnob.emptyBottom(knobSize) - 1));
+    expect(tester.getTopLeft(lo).dy, lessThan(knobBottom), reason: '靠近旋钮');
     expect(tester.getTopLeft(lo).dy, lessThan(tester.getTopLeft(find.byType(MuteSwitch)).dy));
-    // 两段都写着 LO：左边是 LO，右边是带斜杠的 LO（不是 LO 模式时选中）。
-    expect(tester.getCenter(loOn).dx, lessThan(tester.getCenter(loOff).dx));
+    // 圆形按钮：宽高相等，默认是关（暗）。
+    final loSize = tester.getSize(lo);
+    expect(loSize.width, loSize.height);
     expect(tester.widget<LoModeSwitch>(lo).value, isFalse);
-    // 包着文字 LO 的那个 CustomPaint 有没有画斜杠。
-    bool slashed(Finder seg) => tester
-            .widget<CustomPaint>(find
-                .ancestor(
-                    of: find.descendant(of: seg, matching: find.text('LO')),
-                    matching: find.byType(CustomPaint))
-                .first)
-            .foregroundPainter !=
-        null;
-    expect(slashed(loOff), isTrue, reason: '右边那段的 LO 上有斜杠');
-    expect(slashed(loOn), isFalse);
   });
 
   testWidgets('C-02 切到 LO：旋钮置灰转不动（和离线时一样）；关掉 LO 恢复', (tester) async {
@@ -213,7 +206,7 @@ void main() {
     GainKnob knob() => tester.widget<GainKnob>(find.byType(GainKnob));
     expect(knob().enabled, isTrue);
 
-    await tester.tap(loOn);
+    await tester.tap(loButton);
     await tester.pump();
     expect(knob().enabled, isTrue, reason: '设备还没回传');
     await tester.pump(const Duration(milliseconds: 120));
@@ -225,7 +218,7 @@ void main() {
     expect(knob().selectedIndex, 1, reason: 'LO 时点旋钮没反应，还停在 M');
     expect(find.text('设备已离线'), findsNothing, reason: '不是离线，不提示离线');
 
-    await tester.tap(loOff);
+    await tester.tap(loButton);
     await tester.pump(const Duration(milliseconds: 120));
     expect(knob().enabled, isTrue);
     await tester.tap(find.text('H'));
@@ -258,15 +251,16 @@ void main() {
     }
   });
 
-  testWidgets('LO 模式：音量固定 100，刻度窗不能拖；关掉 LO 恢复原来的音量', (tester) async {
+  testWidgets('LO 模式：不显示音量数字，刻度窗指针停在原来的音量（不跳到 100）、不能拖；关掉 LO 接着用', (tester) async {
     await tester.pumpWidget(_app());
     expect(find.text('50'), findsOneWidget);
 
-    await tester.tap(loOn);
+    await tester.tap(loButton);
     await tester.pumpAndSettle();
-    expect(find.text('100'), findsNWidgets(1));
+    expect(find.text('100'), findsNothing, reason: 'LO 时音量不能调，不显示数字');
+    expect(find.text('50'), findsNothing);
     final dial = find.byType(RadioDialVolume);
-    expect(tester.widget<RadioDialVolume>(dial).value, 100);
+    expect(tester.widget<RadioDialVolume>(dial).value, 50, reason: '不跳到 100');
     expect(tester.widget<RadioDialVolume>(dial).enabled, isFalse);
 
     final rect = tester.getRect(dial);
@@ -274,9 +268,9 @@ void main() {
     await tester.drag(dial, Offset(ppu * 30, 0), warnIfMissed: false);
     await tester.tapAt(Offset(rect.left + rect.width * 0.3, rect.center.dy));
     await tester.pumpAndSettle(const Duration(seconds: 1));
-    expect(tester.widget<RadioDialVolume>(dial).value, 100);
+    expect(tester.widget<RadioDialVolume>(dial).value, 50);
 
-    await tester.tap(loOff);
+    await tester.tap(loButton);
     await tester.pumpAndSettle();
     expect(find.text('50'), findsOneWidget);
     expect(tester.widget<RadioDialVolume>(dial).enabled, isTrue);
