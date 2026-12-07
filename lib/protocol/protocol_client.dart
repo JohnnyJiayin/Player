@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import '../models/output_mode.dart';
-import '../models/output_target.dart';
+import '../models/gain.dart';
+import '../models/work_mode.dart';
 import 'frame.dart';
 import 'messages.dart';
 import 'protocol_constants.dart';
@@ -45,8 +45,8 @@ class ProtocolStatusException extends ProtocolException {
   final ProtocolStatus status;
   final int statusCode;
 
-  /// SET_GAIN → [OutputMode]，SET_VOLUME → int，SET_MUTE → bool，SET_OUTPUT → [OutputTarget]，
-  /// GET_STATE → [DeviceStatus]。
+  /// SET_GAIN → [Gain]，SET_VOLUME → int，SET_MUTE → bool，SET_WORK_MODE → [WorkMode]，
+  /// SET_LO_MODE → bool（true = LO 模式），GET_STATE → [DeviceStatus]。
   final Object? current;
 
   @override
@@ -80,18 +80,15 @@ class HandshakeOk extends HandshakeResult {
   final DeviceStatus status;
 }
 
-/// 设备需要升级固件（PRD D-08）：
-/// GET_DEVICE_INFO 无应答（旧固件）、回了“协议版本不支持”，或固件版本低于要求。
+/// 设备需要升级固件（PRD D-08）：GET_DEVICE_INFO 无应答（旧固件），或回了“协议版本不支持”。
+/// 设备没有固件版本号，不按版本判断。
 class HandshakeNeedsFirmwareUpdate extends HandshakeResult {
-  const HandshakeNeedsFirmwareUpdate(this.reason, {this.info});
+  const HandshakeNeedsFirmwareUpdate(this.reason);
 
   final FirmwareUpdateReason reason;
-
-  /// 能读到设备信息时附上（版本过低的情况）。
-  final DeviceInfo? info;
 }
 
-enum FirmwareUpdateReason { noResponse, protocolUnsupported, firmwareTooOld }
+enum FirmwareUpdateReason { noResponse, protocolUnsupported }
 
 /// 设备的协议版本比 App 新：提示用户更新 App。
 class HandshakeNeedsAppUpdate extends HandshakeResult {
@@ -130,7 +127,7 @@ class ProtocolClient {
 
   /// 免应答模式（临时）：现在的样机固件收到指令不回应答，联调时用它确认指令能送到硬件。
   ///
-  /// 打开后设置指令（SET_GAIN / SET_VOLUME / SET_MUTE / SET_OUTPUT）只发不等应答，
+  /// 打开后设置指令（SET_GAIN / SET_VOLUME / SET_MUTE / SET_WORK_MODE / SET_LO_MODE）只发不等应答，
   /// 直接当作按请求的值执行成功；查询指令（GET_*）照常等应答。主动上报照常处理。
   /// 固件加上应答后不再需要；默认关闭，正式版走正常的应答流程。
   final bool noAck;
@@ -152,9 +149,8 @@ class ProtocolClient {
   /// 按第 8 节的顺序识别设备：GET_DEVICE_INFO → GET_STATE。
   ///
   /// 设备没有序列号（Q7），本地设备列表用系统设备标识，不在这里读。
-  /// [minFirmware]：低于此版本的固件当作需要升级（具体最低版本待定，见 PRD D-08）。
   /// GET_STATE 失败时照常抛异常，由调用方决定重试还是标为离线。
-  Future<HandshakeResult> handshake({FirmwareVersion? minFirmware}) async {
+  Future<HandshakeResult> handshake() async {
     final DeviceInfo info;
     try {
       info = await getDeviceInfo();
@@ -172,10 +168,6 @@ class ProtocolClient {
     if (info.protocolVersion > Protocol.version) {
       return HandshakeNeedsAppUpdate(info);
     }
-    if (minFirmware != null && info.firmware < minFirmware) {
-      return HandshakeNeedsFirmwareUpdate(FirmwareUpdateReason.firmwareTooOld,
-          info: info);
-    }
 
     final status = await getState();
     return HandshakeOk(info: info, status: status);
@@ -186,13 +178,14 @@ class ProtocolClient {
   Future<DeviceInfo> getDeviceInfo() =>
       _call(Cmd.getDeviceInfo, const [], DeviceInfo.decode);
 
-  /// GET_STATE（5.2）：输出模式、音量 0–64、静音。
+  /// GET_STATE（5.2）：增益、音量 0–64、静音、工作模式、LO 模式、低电量。
   Future<DeviceStatus> getState() =>
       _call(Cmd.getState, const [], DeviceStatus.decode);
 
-  /// SET_GAIN（5.3）：设置输出模式（增益 L/M/H 或 LO），返回切换后的实际模式。不改变音量（Q2）。
-  Future<OutputMode> setOutputMode(OutputMode mode) =>
-      _set(Cmd.setGain, [OutputModeCodec.encode(mode)], GainAckCodec.decode, mode);
+  /// SET_GAIN（5.3）：设置增益 L/M/H，返回切换后的实际档位。不改变音量（Q2），也不改变 LO 模式：
+  /// LO 模式下要先 [setLoMode] (false) 再调它（第 8 节）。
+  Future<Gain> setGain(Gain gain) =>
+      _set(Cmd.setGain, [GainCodec.encode(gain)], GainCodec.decodeData, gain);
 
   /// SET_VOLUME（5.4）：[volume] 必须在 0–64。返回设备实际设置的音量 0–64。
   ///
@@ -206,10 +199,13 @@ class ProtocolClient {
   Future<bool> setMute(bool muted) =>
       _set(Cmd.setMute, [muted ? 1 : 0], MuteCodec.decode, muted);
 
-  /// SET_OUTPUT：切换输出方式 USB / 蓝牙，返回切换后的实际输出方式。
-  /// 不影响增益、音量和静音（硬件方 2026-12-06 确认）。
-  Future<OutputTarget> setOutputTarget(OutputTarget target) => _set(Cmd.setOutput,
-      [OutputTargetCodec.encode(target)], OutputTargetCodec.decodeData, target);
+  /// SET_WORK_MODE（5.7）：切换工作模式 USB / 蓝牙，返回切换后的实际工作模式。
+  Future<WorkMode> setWorkMode(WorkMode mode) =>
+      _set(Cmd.setWorkMode, [WorkModeCodec.encode(mode)], WorkModeCodec.decodeData, mode);
+
+  /// SET_LO_MODE（5.8）：[lineOut] 为 true 切到 LO 模式，false 回到增益模式。返回切换后的实际模式。
+  Future<bool> setLoMode(bool lineOut) =>
+      _set(Cmd.setLoMode, [LoModeCodec.encode(lineOut)], LoModeCodec.decodeData, lineOut);
 
   /// 关闭客户端：未完成的请求以 [ProtocolClosedException] 结束。不会关闭底层通道。
   Future<void> close() async {

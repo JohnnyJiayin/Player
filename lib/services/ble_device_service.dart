@@ -7,9 +7,9 @@ import '../ble/ble_protocol_transport.dart';
 import '../ble/ble_uuids.dart';
 import '../models/device.dart';
 import '../models/device_state.dart';
+import '../models/gain.dart';
 import '../models/nearby_device.dart';
-import '../models/output_mode.dart';
-import '../models/output_target.dart';
+import '../models/work_mode.dart';
 import '../protocol/messages.dart';
 import '../protocol/protocol_client.dart';
 import '../protocol/protocol_constants.dart';
@@ -28,7 +28,7 @@ import 'device_service.dart';
 ///    扫描报的是附近所有 BLE 设备，这里只连名称是 FORMS 的，以及以前添加过的（按设备标识认，名称不限）
 /// 3. 找到的设备逐台连接并握手：GET_DEVICE_INFO 确认型号，再 GET_STATE 读状态（C-01）
 ///    - 型号不对、没有透传服务：不是我方设备，不显示，这次运行期间不再尝试（N-06）
-///    - GET_DEVICE_INFO 没应答 / 协议版本不支持 / 固件太旧：显示为“需要升级固件”（D-08）
+///    - GET_DEVICE_INFO 没应答 / 协议版本不支持：显示为“需要升级固件”（D-08）。设备没有固件版本号，不按版本判断
 ///
 /// **添加设备**：[scanNearby] 列出附近所有 BLE 设备，用户选一台后 [addDevice] 连接并握手。
 /// 名称不是 FORMS 的设备（比如模块的 BLE 广播名和传统蓝牙名不一样）也能这样加进来，之后自动重连。
@@ -40,8 +40,8 @@ import 'device_service.dart';
 /// 确认过的设备写入 [DeviceHistoryStore]，下次启动时作为离线设备显示（D-06）。
 ///
 /// **控制（C-02 ~ C-06）**：指令成功后用应答里的值更新状态；2 秒没应答或设备拒绝时
-/// 把设备当前值重新推给界面，再抛 [DeviceCommandException]。设备上的操作（NOTIFY_STATE）随时更新状态。
-/// 输出方式 USB / 蓝牙在 GET_STATE / NOTIFY_STATE 的第 4 个字节；旧固件只报 3 个字节时沿用上次已知的值。
+/// 把设备当前值重新推给界面，再抛 [DeviceCommandException]。设备上的操作和低电量变化（NOTIFY_STATE）随时更新状态。
+/// 增益旋钮 L/M/H 发 SET_GAIN（[setGain]），旋钮下方的 LO 开关发 SET_LO_MODE（[setLoMode]）。
 /// 音量在这里换算：界面 0–100 ↔ 硬件 0–64（`volume_scale.dart`）。
 class BleDeviceService implements DeviceService {
   BleDeviceService({
@@ -51,7 +51,6 @@ class BleDeviceService implements DeviceService {
     DateTime Function()? clock,
     BleServiceIds? ids,
     this.deviceName = Protocol.deviceName,
-    this.minFirmware,
     this.scanTimeout = const Duration(seconds: 10),
     this.nearbyScanTimeout = const Duration(seconds: 15),
     this.retryInterval = const Duration(seconds: 2),
@@ -76,9 +75,6 @@ class BleDeviceService implements DeviceService {
 
   /// 我方设备的蓝牙名称（比较时不区分大小写）。
   final String deviceName;
-
-  /// 低于这个版本的固件当作需要升级（D-08）。最低版本还没定，默认不限制。
-  final FirmwareVersion? minFirmware;
 
   /// 一次后台扫描最长多久（#74）。
   final Duration scanTimeout;
@@ -174,7 +170,7 @@ class BleDeviceService implements DeviceService {
   @override
   Stream<BluetoothStatus> get bluetoothStatusStream => _bluetoothController.stream;
 
-  /// 设备信息（型号、固件版本）；没握手成功过的设备为 null。给 U-06 用。
+  /// 设备信息（协议版本、型号、工作模式）；没握手成功过的设备为 null。给 U-06 用（最近使用的设备型号）。
   DeviceInfo? deviceInfoOf(String deviceId) => _entries[deviceId]?.info;
 
   // ---------------------------------------------------------------- 找设备
@@ -320,17 +316,17 @@ class BleDeviceService implements DeviceService {
         keep = true;
         return _Attach.online;
       }
-      final result = await client.handshake(minFirmware: minFirmware);
+      final result = await client.handshake();
       if (_disposed || !transport.isConnected) return _Attach.failed;
       switch (result) {
         case HandshakeOk(:final info, :final status):
           _goOnline(found, transport, client: client, info: info, status: status);
           keep = true;
-        case HandshakeNeedsFirmwareUpdate(:final info):
+        case HandshakeNeedsFirmwareUpdate():
           // 不能控制的设备用不上协议客户端，只留着连接，好知道它什么时候断开。
           unawaited(client.close());
           client = null;
-          _goOnline(found, transport, info: info, problem: DeviceProblem.firmwareUpdateRequired);
+          _goOnline(found, transport, problem: DeviceProblem.firmwareUpdateRequired);
           keep = true;
         case HandshakeNeedsAppUpdate(:final info):
           unawaited(client.close());
@@ -605,9 +601,15 @@ class BleDeviceService implements DeviceService {
   // ---------------------------------------------------------------- 控制
 
   @override
-  Future<void> setOutputMode(OutputMode mode) => _command<OutputMode>(
-        (client) => client.setOutputMode(mode),
-        (state, actual) => state.copyWith(outputMode: actual),
+  Future<void> setGain(Gain gain) => _command<Gain>(
+        (client) => client.setGain(gain),
+        (state, actual) => state.copyWith(gain: actual),
+      );
+
+  @override
+  Future<void> setLoMode(bool lineOut) => _command<bool>(
+        (client) => client.setLoMode(lineOut),
+        (state, actual) => state.copyWith(isLineOut: actual),
       );
 
   @override
@@ -630,9 +632,9 @@ class BleDeviceService implements DeviceService {
       );
 
   @override
-  Future<void> setOutputTarget(OutputTarget target) => _command<OutputTarget>(
-        (client) => client.setOutputTarget(target),
-        (state, actual) => state.copyWith(outputTarget: actual),
+  Future<void> setWorkMode(WorkMode mode) => _command<WorkMode>(
+        (client) => client.setWorkMode(mode),
+        (state, actual) => state.copyWith(workMode: actual),
       );
 
   /// 给当前设备发一条设置指令。改的是发起调用时的那台设备，不受等待期间切换设备的影响。
@@ -688,15 +690,16 @@ class BleDeviceService implements DeviceService {
   }
 
   /// 协议里的状态 → 界面状态。音量换算后和界面当前值对应同一个硬件音量时，保留界面的值。
-  /// 旧固件不报输出方式时，沿用 [previous] 的（没有就是 USB）。
   static DeviceState _toUiState(DeviceStatus status, {DeviceState? previous}) => DeviceState(
-        outputMode: status.outputMode,
+        gain: status.gain,
+        isLineOut: status.isLineOut,
         volume: uiForDeviceVolume(
           status.volume,
           currentUi: previous?.volume ?? deviceToUi(status.volume),
         ),
         isMuted: status.isMuted,
-        outputTarget: status.outputTarget ?? previous?.outputTarget ?? OutputTarget.usb,
+        workMode: status.workMode,
+        isLowBattery: status.isLowBattery,
       );
 
   DeviceState _stateOf(String id) => _entries[id]?.state ?? const DeviceState.initial();

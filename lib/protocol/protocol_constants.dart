@@ -1,4 +1,4 @@
-/// 《播放器遥控 BLE 控制协议 v0.3（草案）》里的常量。
+/// 《播放器遥控 BLE 控制协议 v0.4（草案）》里的常量。
 ///
 /// 改协议时先改文档，再改这里；两边的编号（第 N 节）保持一致。
 abstract final class Protocol {
@@ -6,7 +6,8 @@ abstract final class Protocol {
   static const header0 = 0xA5;
   static const header1 = 0x5A;
 
-  /// App 实现的协议版本。
+  /// App 实现的协议版本。硬件每新增功能，协议版本号加 1；
+  /// 设备支持哪些功能按 GET_DEVICE_INFO 里的协议版本判断，不看固件版本（第 1 节）。
   static const version = 0x01;
 
   /// 单帧最长 20 字节 = 默认 MTU 23 − 3 字节 ATT 头（第 2 节）。
@@ -58,13 +59,14 @@ abstract final class Cmd {
   static const setGain = 0x10;
   static const setVolume = 0x11;
   static const setMute = 0x12;
-  static const notifyState = 0x40;
 
-  /// SET_OUTPUT：切换输出方式 USB / 蓝牙（2026-12-06 我方定稿，硬件方按此实现）。
-  ///
-  /// 只有这一条新指令。设备当前的输出方式放在 GET_STATE 应答和 NOTIFY_STATE 上报的第 4 个字节里，
-  /// 不另设上报指令；设备上切换输出方式时发 NOTIFY_STATE。
-  static const setOutput = 0x13;
+  /// SET_WORK_MODE（5.7）：切换工作模式 USB / 蓝牙。请求 1 字节 work_mode，应答 status + work_mode。
+  static const setWorkMode = 0x13;
+
+  /// SET_LO_MODE（5.8）：切换增益模式 / LO 模式。请求 1 字节 lo_mode，应答 status + lo_mode。
+  static const setLoMode = 0x14;
+
+  static const notifyState = 0x40;
 
   /// 设备收到无法解析的帧时回的错误帧（第 7.1 节）。
   static const error = 0xFF;
@@ -79,7 +81,8 @@ abstract final class Cmd {
         setGain => 'SET_GAIN',
         setVolume => 'SET_VOLUME',
         setMute => 'SET_MUTE',
-        setOutput => 'SET_OUTPUT',
+        setWorkMode => 'SET_WORK_MODE',
+        setLoMode => 'SET_LO_MODE',
         notifyState => 'NOTIFY_STATE',
         error => 'ERROR',
         _ when cmd & Protocol.responseFlag != 0 =>

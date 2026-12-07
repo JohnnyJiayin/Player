@@ -1,8 +1,8 @@
 import '../models/device.dart';
 import '../models/device_state.dart';
+import '../models/gain.dart';
 import '../models/nearby_device.dart';
-import '../models/output_mode.dart';
-import '../models/output_target.dart';
+import '../models/work_mode.dart';
 
 /// 设备离线时调用控制方法抛出。
 class DeviceOfflineException implements Exception {
@@ -116,19 +116,24 @@ abstract class DeviceService {
   /// 固件太旧的设备照样加入（显示“需要升级固件”），不抛异常。
   Future<void> addDevice(String deviceId);
 
-  /// 设置输出模式：增益 L / M / H 或 LO 输出（协议 SET_GAIN）。不改变音量。
+  /// 转动增益旋钮到 L / M / H（PRD C-02，协议 SET_GAIN）。不改变 LO 模式和音量。
+  /// 旋钮只在增益模式（G）下能转，LO 模式下由界面拦住。
   ///
   /// 几个 set 方法共同的约定：当前设备离线（或需要升级固件）时抛 [DeviceOfflineException]；
   /// 设备没有执行成功时抛 [DeviceCommandException]（C-06）。
-  Future<void> setOutputMode(OutputMode mode);
+  Future<void> setGain(Gain gain);
+
+  /// 旋钮下方的 LO 开关（PRD C-02，协议 SET_LO_MODE）：true 切到 LO，false 回到增益模式。
+  /// 不改变增益档位和音量。
+  Future<void> setLoMode(bool lineOut);
 
   /// [volume] 是界面音量 0–100，由 Service 换算成硬件音量 0–64 下发。
   Future<void> setVolume(int volume);
 
   Future<void> setMuted(bool muted);
 
-  /// 切换输出方式 USB / 蓝牙（SET_OUTPUT）。不改变增益、音量、静音。
-  Future<void> setOutputTarget(OutputTarget target);
+  /// 切换工作模式 USB / 蓝牙（协议 SET_WORK_MODE，PRD C-08）。不改变其他状态。
+  Future<void> setWorkMode(WorkMode mode);
 
   /// 设置设备的本地名称（PRD D-10），只保存在本机；离线设备也可以改。
   /// [localName] 为 null 或空白时清除本地名称，恢复显示蓝牙名称。

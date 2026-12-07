@@ -2,8 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../ble/simulated_ble_central.dart';
-import '../models/output_mode.dart';
-import '../models/output_target.dart';
+import '../models/work_mode.dart';
 import '../theme/app_theme.dart';
 
 /// 模拟器面板：只在用模拟设备运行时（`--dart-define=DEVICE=sim`）能打开，
@@ -70,7 +69,7 @@ class _SimulatorPanelState extends State<_SimulatorPanel> {
         ? '别家设备'
         : dsp.legacyFirmware
             ? '旧固件'
-            : '固件 ${dsp.firmware}';
+            : '新固件';
 
     return Padding(
       padding: const EdgeInsets.only(top: 16),
@@ -80,8 +79,10 @@ class _SimulatorPanelState extends State<_SimulatorPanel> {
           Text('${p.name}  ${p.id}', style: textTheme.bodyLarge),
           const SizedBox(height: 2),
           Text(
-            '$kind · $where · ${dsp.outputTarget.label} · ${status.outputMode.label} / 硬件音量 ${status.volume}'
-            '${status.isMuted ? ' / 静音' : ''}',
+            '$kind · $where · ${status.workMode.label} · '
+            '${status.isLineOut ? 'LO（增益 ${status.gain.label}）' : '增益 ${status.gain.label}'}'
+            ' / 硬件音量 ${status.volume}'
+            '${status.isMuted ? ' / 静音' : ''}${status.isLowBattery ? ' / 低电量' : ''}',
             style: textTheme.bodySmall?.copyWith(color: AppColors.textSecondary),
           ),
           const SizedBox(height: 6),
@@ -97,19 +98,14 @@ class _SimulatorPanelState extends State<_SimulatorPanel> {
                 _action('音量键 +', () => dsp.pressVolumeKey(up: true)),
                 _action('音量键 −', () => dsp.pressVolumeKey(up: false)),
                 _action('静音键', () => dsp.pressButtons(muted: !status.isMuted)),
+                _action('切换增益', dsp.pressGainKey),
+                _action('开关 LO', dsp.pressLoKey),
                 _action(
-                  '切换输出模式',
-                  () => dsp.pressButtons(
-                    outputMode: OutputMode
-                        .values[(status.outputMode.index + 1) % OutputMode.values.length],
-                  ),
+                  '切换工作模式',
+                  () => dsp.switchWorkMode(
+                      status.workMode == WorkMode.usb ? WorkMode.bluetooth : WorkMode.usb),
                 ),
-                _action(
-                  '切换 USB / 蓝牙',
-                  () => dsp.switchOutput(dsp.outputTarget == OutputTarget.usb
-                      ? OutputTarget.bluetooth
-                      : OutputTarget.usb),
-                ),
+                _action('切换低电量', () => dsp.setLowBattery(!status.isLowBattery)),
                 _action('下一条指令不应答', () => dsp.dropReplies()),
               ],
             ],

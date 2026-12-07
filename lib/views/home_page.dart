@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../ble/simulated_ble_central.dart';
-import '../models/output_mode.dart';
+import '../models/gain.dart';
 import '../theme/app_theme.dart';
 import '../viewmodels/auth_view_model.dart';
 import '../viewmodels/chat_view_model.dart';
@@ -14,10 +14,12 @@ import '../widgets/connect_device_guide.dart';
 import '../widgets/device_card.dart';
 import '../widgets/firmware_notice.dart';
 import '../widgets/gain_knob.dart';
+import '../widgets/lo_mode_switch.dart';
+import '../widgets/low_battery.dart';
 import '../widgets/mute_switch.dart';
 import '../widgets/offline_guard.dart';
-import '../widgets/output_target_switch.dart';
 import '../widgets/volume_panel.dart';
+import '../widgets/work_mode_switch.dart';
 import 'device_list_sheet.dart';
 import 'simulator_panel.dart';
 import 'support_entry.dart';
@@ -26,18 +28,18 @@ import 'support_entry.dart';
 class HomePage extends StatelessWidget {
   const HomePage({super.key});
 
+  /// 旋钮三档，从左到右 L / M / H：L 在最左，M 在正中，H 在最右（C-02）。
   static final List<String> _gainLabels = [
-    for (final m in OutputMode.values) m.label,
+    for (final g in Gain.values) g.label,
   ];
 
   /// 各档指示灯和指示线的颜色，顺序和 [_gainLabels] 一致。
   static final List<Color> _gainColors = [
-    for (final m in OutputMode.values)
-      switch (m) {
-        OutputMode.low => AppColors.modeLow,
-        OutputMode.mid => AppColors.modeMid,
-        OutputMode.high => AppColors.modeHigh,
-        OutputMode.lineOut => AppColors.modeLineOut,
+    for (final g in Gain.values)
+      switch (g) {
+        Gain.low => AppColors.modeLow,
+        Gain.mid => AppColors.modeMid,
+        Gain.high => AppColors.modeHigh,
       },
   ];
 
@@ -86,12 +88,20 @@ class HomePage extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
                 child: Column(
                   children: [
+                    // D-03：设备报低电量时顶部横幅提示，同一次连接只弹一次。
+                    if (vm.showLowBatteryBanner) ...[
+                      LowBatteryBanner(
+                        message: DeviceViewModel.lowBatteryMessage,
+                        onClose: vm.dismissLowBatteryBanner,
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     // D-07：只有历史离线设备时，设备卡片上方加提示条。
                     if (vm.hasNoOnlineDevice) ...[
                       const ConnectDeviceBanner(),
                       const SizedBox(height: 12),
                     ],
-                    DeviceCard(device: vm.currentDevice),
+                    DeviceCard(device: vm.currentDevice, isLowBattery: vm.isLowBattery),
                     const SizedBox(height: 16),
                     // D-08：设备连上了但固件不支持控制时，控制区换成升级提示。
                     if (problem != null)
@@ -108,20 +118,21 @@ class HomePage extends StatelessWidget {
     );
   }
 
-  /// 输出方式（USB / 蓝牙）、增益旋钮、静音、音量。
+  /// 工作模式（蓝牙 / USB）、增益旋钮和下方的 LO 开关、静音、音量。
   /// 设备离线时全部置灰，点击提示“设备已离线”（C-07）。
-  /// LO 输出时音量固定 100，刻度窗变暗、不能拖。
+  /// LO 模式下旋钮置灰不能转（和离线时一样），音量固定 100，刻度窗变暗、不能拖。
   List<Widget> _controls(DeviceViewModel vm) {
     final offline = !vm.canControl;
     return [
+      // C-08：工作模式（蓝牙 / USB），在旋钮上方。
       OfflineGuard(
         isOffline: offline,
         child: _Dimmed(
           dimmed: offline,
-          child: OutputTargetSwitch(
-            value: vm.outputTarget,
+          child: WorkModeSwitch(
+            value: vm.workMode,
             enabled: !offline,
-            onChanged: vm.setOutputTarget,
+            onChanged: vm.setWorkMode,
           ),
         ),
       ),
@@ -141,15 +152,28 @@ class HomePage extends StatelessWidget {
                   size: size,
                   labels: _gainLabels,
                   indicatorColors: _gainColors,
-                  selectedIndex: vm.outputMode.index,
-                  enabled: !offline,
-                  onChanged: (i) => vm.setOutputMode(OutputMode.values[i]),
+                  selectedIndex: vm.gain.index,
+                  enabled: vm.canAdjustGain,
+                  onChanged: (i) => vm.setGain(Gain.values[i]),
                 ),
               ),
             );
           },
         ),
       ),
+      // C-02：旋钮下方的 LO 开关（LO / 带斜杠的 LO）。
+      OfflineGuard(
+        isOffline: offline,
+        child: _Dimmed(
+          dimmed: offline,
+          child: LoModeSwitch(
+            value: vm.isLineOut,
+            enabled: !offline,
+            onChanged: vm.setLoMode,
+          ),
+        ),
+      ),
+      const SizedBox(height: 12),
       OfflineGuard(
         isOffline: offline,
         child: _Dimmed(

@@ -35,11 +35,10 @@ abstract final class AppColors {
   /// 主页的输出模式旋钮按档位分色，见下面四个 mode* 颜色。
   static const Color knobLabelActive = online;
 
-  /// 输出模式旋钮各档的指示灯和指示线：L 绿、M 黄、H 红、LO 白。
+  /// 增益旋钮各档的指示灯和指示线：L 绿、M 黄、H 红。
   static const Color modeLow = online;
   static const Color modeMid = Color(0xFFFDD835);
   static const Color modeHigh = error;
-  static const Color modeLineOut = textPrimary;
 
   /// 旋钮未选中档位的标签和圆点：比次要文字暗一档，拉开与当前档位（亮香槟金）的亮度差
   static const Color knobLabelInactive = Color(0xFF666666);

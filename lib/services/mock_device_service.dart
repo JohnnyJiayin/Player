@@ -2,9 +2,9 @@ import 'dart:async';
 
 import '../models/device.dart';
 import '../models/device_state.dart';
+import '../models/gain.dart';
 import '../models/nearby_device.dart';
-import '../models/output_mode.dart';
-import '../models/output_target.dart';
+import '../models/work_mode.dart';
 import '../protocol/protocol_constants.dart';
 import '../protocol/volume_scale.dart';
 import 'device_history_store.dart';
@@ -14,8 +14,9 @@ import 'device_service.dart';
 /// 默认内置 2 台在线设备、1 台离线设备；[devices] 可以指定设备列表（例如空列表，演示“没有设备”）。
 /// 每次 set 调用延迟 [responseDelay]（默认 100ms）后通过 Stream 推送新状态，模拟设备回传。
 ///
-/// 和协议 v0.2 一致：输出模式是 L / M / H / LO 之一；增益和音量互相独立，
-/// 切换输出模式不改变音量；设备没有电量和序列号，用系统设备标识区分。
+/// 和协议 v0.4 一致：增益 L / M / H（旋钮）和 LO 模式（LO 开关）是两个字段，各改各的；
+/// 增益和音量互相独立，切换不改变音量；工作模式 USB / 蓝牙；设备只报是否低电量；
+/// 设备没有序列号，用系统设备标识区分。
 ///
 /// 音量：界面是 0–100，“设备”里存的是硬件音量 0–64，按 `volume_scale.dart` 换算，
 /// 和以后真实的 BLE Service 一样：下发前 [uiToDevice]，回传后 [uiForDeviceVolume]
@@ -65,11 +66,11 @@ class MockDeviceService implements DeviceService {
 
   final Map<String, DeviceState> _states = {
     'C0:49:EF:00:00:01':
-        const DeviceState(outputMode: OutputMode.mid, volume: 50, isMuted: false), // 硬件 32
+        const DeviceState(gain: Gain.mid, volume: 50, isMuted: false), // 硬件 32
     'C0:49:EF:00:00:02':
-        const DeviceState(outputMode: OutputMode.high, volume: 65, isMuted: false), // 硬件 41
+        const DeviceState(gain: Gain.high, volume: 65, isMuted: false), // 硬件 41
     'C0:49:EF:00:00:03':
-        const DeviceState(outputMode: OutputMode.low, volume: 30, isMuted: true), // 硬件 19
+        const DeviceState(gain: Gain.low, volume: 30, isMuted: true), // 硬件 19
   };
 
   /// 每台“设备”实际的硬件音量 0–64。
@@ -181,10 +182,14 @@ class MockDeviceService implements DeviceService {
     unawaited(_recordCurrent());
   }
 
-  /// 增益和音量互相独立：只改输出模式。
+  /// 增益和音量、LO 模式互相独立：只改增益。
   @override
-  Future<void> setOutputMode(OutputMode mode) =>
-      _updateState((s) => s.copyWith(outputMode: mode));
+  Future<void> setGain(Gain gain) => _updateState((s) => s.copyWith(gain: gain));
+
+  /// LO 模式下增益档位保留，关掉 LO 时旋钮回到原来的档位。
+  @override
+  Future<void> setLoMode(bool lineOut) =>
+      _updateState((s) => s.copyWith(isLineOut: lineOut));
 
   /// 界面音量用 [uiToDevice] 换成硬件音量下发；设备应答实际音量后再换回界面音量。
   @override
@@ -216,16 +221,26 @@ class MockDeviceService implements DeviceService {
   Future<void> setMuted(bool muted) =>
       _updateState((s) => s.copyWith(isMuted: muted));
 
-  /// 输出方式和其他控制互相独立：只改输出方式。
+  /// 工作模式和其他控制互相独立：只改工作模式。
   @override
-  Future<void> setOutputTarget(OutputTarget target) =>
-      _updateState((s) => s.copyWith(outputTarget: target));
+  Future<void> setWorkMode(WorkMode mode) =>
+      _updateState((s) => s.copyWith(workMode: mode));
 
-  /// 模拟设备上切换输出方式（设备发 NOTIFY_STATE）。
-  void switchOutputOnDevice(OutputTarget target) {
+  /// 模拟设备上切换工作模式（设备发 NOTIFY_STATE）。
+  void switchWorkModeOnDevice(WorkMode mode) =>
+      _changeOnDevice((s) => s.copyWith(workMode: mode));
+
+  /// 模拟当前设备的低电量状态变化（设备发 NOTIFY_STATE）。状态没变时不推送。
+  void setLowBatteryOnDevice(bool low) {
+    if (state.isLowBattery == low) return;
+    _changeOnDevice((s) => s.copyWith(isLowBattery: low));
+  }
+
+  /// 当前设备上发生的变化，马上推给界面（相当于 NOTIFY_STATE）。
+  void _changeOnDevice(DeviceState Function(DeviceState current) change) {
     final id = _currentId;
     if (id == null) return;
-    final next = (_states[id] ?? const DeviceState.initial()).copyWith(outputTarget: target);
+    final next = change(_states[id] ?? const DeviceState.initial());
     _states[id] = next;
     _stateController.add(next);
   }

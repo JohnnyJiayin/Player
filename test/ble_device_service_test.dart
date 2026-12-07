@@ -5,8 +5,8 @@ import 'package:bt_remote/ble/ble_central.dart';
 import 'package:bt_remote/ble/simulated_ble_central.dart';
 import 'package:bt_remote/models/device.dart';
 import 'package:bt_remote/models/device_state.dart';
-import 'package:bt_remote/models/output_mode.dart';
-import 'package:bt_remote/models/output_target.dart';
+import 'package:bt_remote/models/gain.dart';
+import 'package:bt_remote/models/work_mode.dart';
 import 'package:bt_remote/protocol/messages.dart';
 import 'package:bt_remote/protocol/protocol_constants.dart';
 import 'package:bt_remote/protocol/simulated_dsp.dart';
@@ -41,7 +41,6 @@ void main() {
   BleDeviceService start({
     DeviceHistoryStore? history,
     DeviceNameStore? names,
-    FirmwareVersion? minFirmware,
     DateTime Function()? clock,
     bool noAck = false,
     Duration nearbyScanTimeout = scanTimeout,
@@ -51,7 +50,6 @@ void main() {
       history: history,
       names: names,
       clock: clock,
-      minFirmware: minFirmware,
       scanTimeout: scanTimeout,
       nearbyScanTimeout: nearbyScanTimeout,
       retryInterval: retryInterval,
@@ -67,11 +65,11 @@ void main() {
 
   /// 模拟器上挂好设备后启动 Service，等第一轮找完。
   Future<void> boot(List<SimulatedPeripheral> peripherals,
-      {DeviceHistoryStore? history, FirmwareVersion? minFirmware, bool noAck = false}) async {
+      {DeviceHistoryStore? history, bool noAck = false}) async {
     for (final p in peripherals) {
       central.add(p);
     }
-    service = start(history: history, minFirmware: minFirmware, noAck: noAck);
+    service = start(history: history, noAck: noAck);
     await service.ready;
     await until(() => service.devices.any((d) => d.isOnline), reason: '没有设备上线');
   }
@@ -96,16 +94,14 @@ void main() {
       await boot([
         forms(a,
             dsp: SimulatedDsp(
-                initial: const DeviceStatus(
-                    outputMode: OutputMode.high, volume: 40, isMuted: true))),
+                initial: const DeviceStatus(gain: Gain.high, volume: 40, isMuted: true))),
       ]);
 
       expect(service.devices, [const Device(id: a, name: 'FORMS', isOnline: true)]);
       expect(service.currentDevice?.id, a);
-      await until(() => service.state.outputMode == OutputMode.high);
+      await until(() => service.state.gain == Gain.high);
       // 硬件 40 → 界面 63（除以 0.64 向上取整）。
-      expect(service.state,
-          const DeviceState(outputMode: OutputMode.high, volume: 63, isMuted: true));
+      expect(service.state, const DeviceState(gain: Gain.high, volume: 63, isMuted: true));
       expect(dspOf(a).received.map((f) => f.cmd).take(2), [Cmd.getDeviceInfo, Cmd.getState]);
       expect(service.deviceInfoOf(a)?.model, DeviceModel.forms);
     });
@@ -368,11 +364,11 @@ void main() {
         forms(b,
             dsp: SimulatedDsp(
                 initial: const DeviceStatus(
-                    outputMode: OutputMode.lineOut, volume: 64, isMuted: false))),
+                    gain: Gain.low, isLineOut: true, volume: 64, isMuted: false))),
       ]);
       await until(() => service.devices.where((d) => d.isOnline).length == 2);
       expect(service.currentDevice?.id, a);
-      expect(service.state.outputMode, OutputMode.mid);
+      expect(service.state.gain, Gain.mid);
 
       final currents = <String?>[];
       service.currentDeviceStream.listen((d) => currents.add(d?.id));
@@ -381,7 +377,7 @@ void main() {
 
       expect(currents, [b]);
       expect(service.state,
-          const DeviceState(outputMode: OutputMode.lineOut, volume: 100, isMuted: false));
+          const DeviceState(gain: Gain.low, isLineOut: true, volume: 100, isMuted: false));
       expect(dspOf(b).received.skip(before).map((f) => f.cmd), [Cmd.getState],
           reason: '切换时重新读一次状态');
 
@@ -401,8 +397,7 @@ void main() {
       expect(service.currentDevice?.isOnline, isTrue);
       await service.selectDevice(b);
       expect(service.currentDevice?.isOnline, isFalse);
-      await expectLater(
-          service.setOutputMode(OutputMode.low), throwsA(isA<DeviceOfflineException>()));
+      await expectLater(service.setGain(Gain.low), throwsA(isA<DeviceOfflineException>()));
       await expectLater(service.selectDevice('nope'), throwsArgumentError);
     });
   });
@@ -426,12 +421,6 @@ void main() {
       central.powerOff(a);
       await until(() => service.devices.isEmpty);
       expect(service.currentDevice, isNull);
-    });
-
-    test('固件版本低于要求：需要升级固件', () async {
-      await boot([forms(a)], minFirmware: const FirmwareVersion(1, 2, 0));
-      expect(device(a).problem, DeviceProblem.firmwareUpdateRequired);
-      expect(service.deviceInfoOf(a)?.firmware, const FirmwareVersion(1, 0, 0));
     });
 
     test('设备不认 App 的协议版本（回状态码 05）：需要升级固件', () async {
@@ -573,18 +562,20 @@ void main() {
 
       final watch = Stopwatch()..start();
       await service.setVolume(78);
-      await service.setOutputMode(OutputMode.high);
+      await service.setGain(Gain.high);
       await service.setMuted(true);
-      await service.setOutputTarget(OutputTarget.bluetooth);
+      await service.setWorkMode(WorkMode.bluetooth);
+      await service.setLoMode(true);
       expect(watch.elapsed, lessThan(commandTimeout), reason: '不等应答');
 
       expect(service.state.volume, 78);
-      expect(service.state.outputMode, OutputMode.high);
+      expect(service.state.gain, Gain.high);
       expect(service.state.isMuted, isTrue);
-      expect(service.state.outputTarget, OutputTarget.bluetooth);
-      await until(() => dspOf(a).received.length == 4);
+      expect(service.state.workMode, WorkMode.bluetooth);
+      expect(service.state.isLineOut, isTrue);
+      await until(() => dspOf(a).received.length == 5);
       expect(dspOf(a).received.map((f) => f.cmd),
-          [Cmd.setVolume, Cmd.setGain, Cmd.setMute, Cmd.setOutput]);
+          [Cmd.setVolume, Cmd.setGain, Cmd.setMute, Cmd.setWorkMode, Cmd.setLoMode]);
       expect((await history.load()).map((e) => e.deviceId), [a]);
     });
 
@@ -604,18 +595,53 @@ void main() {
   });
 
   group('C-02 / C-03 / C-04 控制', () {
-    test('切换输出模式：以设备回传为准，不改变音量', () async {
+    test('C-02 旋钮转到 L/M/H：只发 SET_GAIN，以回传为准，不改变音量和 LO 模式', () async {
       await boot([forms(a)]);
-      final states = <DeviceState>[];
-      service.stateStream.listen(states.add);
+      await until(() => service.currentDevice?.canControl ?? false);
+      final before = dspOf(a).received.length;
 
-      await service.setOutputMode(OutputMode.lineOut);
-      expect(service.state.outputMode, OutputMode.lineOut);
+      await service.setGain(Gain.high);
+      expect(service.state.gain, Gain.high);
+      expect(service.state.isLineOut, isFalse);
       expect(service.state.volume, 50);
-      expect(dspOf(a).status.outputMode, OutputMode.lineOut);
-      await service.setOutputMode(OutputMode.high);
-      await pumpEventQueue();
-      expect(states.map((s) => s.outputMode), [OutputMode.lineOut, OutputMode.high]);
+      expect(dspOf(a).received.skip(before).map((f) => (f.cmd, f.payload.single)), [
+        (Cmd.setGain, 0x02),
+      ]);
+    });
+
+    test('C-02 LO 开关切到 LO：只发 SET_LO_MODE(01)，增益档位保留，不改变音量', () async {
+      await boot([forms(a)]);
+      await until(() => service.currentDevice?.canControl ?? false);
+      final before = dspOf(a).received.length;
+
+      await service.setLoMode(true);
+      expect(dspOf(a).received.skip(before).map((f) => (f.cmd, f.payload.single)), [
+        (Cmd.setLoMode, 0x01),
+      ]);
+      expect(service.state.isLineOut, isTrue);
+      expect(service.state.gain, Gain.mid, reason: 'gain 保留切到 LO 之前的档位');
+      expect(service.state.volume, 50);
+      expect(dspOf(a).status.isLineOut, isTrue);
+    });
+
+    test('C-02 SET_LO_MODE 被拒：用应答里的当前值恢复，抛 DeviceCommandException', () async {
+      await boot([forms(a)]);
+      await until(() => service.currentDevice?.canControl ?? false);
+      dspOf(a).injectStatus(ProtocolStatus.outOfRange);
+      await expectLater(service.setLoMode(true), throwsA(isA<DeviceCommandException>()));
+      expect(service.state.isLineOut, isFalse);
+    });
+
+    test('setLoMode：直接切 LO 模式，不改增益档位', () async {
+      await boot([forms(a)]);
+      await until(() => service.currentDevice?.canControl ?? false);
+      await service.setLoMode(true);
+      expect(service.state.isLineOut, isTrue);
+      await service.setLoMode(false);
+      expect(service.state.isLineOut, isFalse);
+      expect(service.state.gain, Gain.mid);
+      expect(dspOf(a).received.where((f) => f.cmd == Cmd.setLoMode).map((f) => f.payload.single),
+          [0x01, 0x00]);
     });
 
     test('音量：界面 78 → 设备 49，界面保留 78；设备按键 ±4 后按设备值显示', () async {
@@ -645,48 +671,79 @@ void main() {
       expect(service.state.isMuted, isFalse);
     });
 
-    test('输出方式 USB / 蓝牙：下发给设备，以回传为准，不改变其他状态', () async {
+    test('C-08 工作模式 USB / 蓝牙：发 SET_WORK_MODE，以回传为准，不改变其他状态', () async {
       await boot([forms(a)]);
       await until(() => service.currentDevice?.canControl ?? false);
       final before = service.state;
-      expect(before.outputTarget, OutputTarget.usb);
+      expect(before.workMode, WorkMode.usb);
 
-      await service.setOutputTarget(OutputTarget.bluetooth);
-      expect(dspOf(a).outputTarget, OutputTarget.bluetooth);
-      expect(service.state, before.copyWith(outputTarget: OutputTarget.bluetooth));
-      expect(dspOf(a).received.last.cmd, Cmd.setOutput);
+      await service.setWorkMode(WorkMode.bluetooth);
+      expect(dspOf(a).status.workMode, WorkMode.bluetooth);
+      expect(service.state, before.copyWith(workMode: WorkMode.bluetooth));
+      expect(dspOf(a).received.last.cmd, Cmd.setWorkMode);
+      expect(dspOf(a).received.last.payload, [0x01]);
     });
 
-    test('连上时从 GET_STATE 读到输出方式', () async {
-      await boot([forms(a, dsp: SimulatedDsp(outputTarget: OutputTarget.bluetooth))]);
-      await until(() => service.state.outputTarget == OutputTarget.bluetooth);
+    test('连上时从 GET_STATE 读到工作模式、LO 模式和低电量', () async {
+      await boot([
+        forms(a,
+            dsp: SimulatedDsp(
+                initial: const DeviceStatus(
+                    gain: Gain.low,
+                    volume: 32,
+                    isMuted: false,
+                    workMode: WorkMode.bluetooth,
+                    isLineOut: true,
+                    isLowBattery: true))),
+      ]);
+      await until(() => service.state.workMode == WorkMode.bluetooth);
+      expect(service.state,
+          const DeviceState(
+              gain: Gain.low,
+              volume: 50,
+              isMuted: false,
+              workMode: WorkMode.bluetooth,
+              isLineOut: true,
+              isLowBattery: true));
     });
 
-    test('设备上切换输出方式（NOTIFY_STATE 第 4 个字节）：界面跟着变', () async {
+    test('设备上切换工作模式（NOTIFY_STATE）：界面跟着变', () async {
       await boot([forms(a)]);
       await until(() => service.currentDevice?.canControl ?? false);
 
-      dspOf(a).switchOutput(OutputTarget.bluetooth);
-      await until(() => service.state.outputTarget == OutputTarget.bluetooth);
+      dspOf(a).switchWorkMode(WorkMode.bluetooth);
+      await until(() => service.state.workMode == WorkMode.bluetooth);
       expect(service.state.volume, 50, reason: '其他状态不变');
     });
 
-    test('旧固件只报 3 个字节：输出方式沿用上次已知的值，不被冲成默认', () async {
-      await boot([forms(a, dsp: SimulatedDsp(reportsOutputTarget: false))]);
+    test('D-03 设备上报低电量 / 恢复正常：界面跟着变', () async {
+      await boot([forms(a)]);
       await until(() => service.currentDevice?.canControl ?? false);
 
-      await service.setOutputTarget(OutputTarget.bluetooth);
-      dspOf(a).pressButtons(volume: 8);
-      await until(() => service.state.volume == 13);
-      expect(service.state.outputTarget, OutputTarget.bluetooth);
+      dspOf(a).setLowBattery(true);
+      await until(() => service.state.isLowBattery);
+      expect(service.state.volume, 50, reason: '其他状态不变');
+      dspOf(a).setLowBattery(false);
+      await until(() => !service.state.isLowBattery);
     });
 
     test('设备上按键（NOTIFY_STATE）：界面跟着变', () async {
       await boot([forms(a)]);
-      dspOf(a).pressButtons(outputMode: OutputMode.low, volume: 8, muted: true);
+      dspOf(a).pressButtons(gain: Gain.low, volume: 8, muted: true);
       await until(() => service.state.isMuted);
-      expect(service.state,
-          const DeviceState(outputMode: OutputMode.low, volume: 13, isMuted: true));
+      expect(service.state, const DeviceState(gain: Gain.low, volume: 13, isMuted: true));
+    });
+
+    test('设备上切到 LO / 关掉 LO：界面跟着变，增益档位保留', () async {
+      await boot([forms(a)]);
+      await until(() => service.currentDevice?.canControl ?? false);
+      dspOf(a).pressButtons(gain: Gain.high);
+      dspOf(a).pressLoKey();
+      await until(() => service.state.isLineOut);
+      expect(service.state.gain, Gain.high);
+      dspOf(a).pressLoKey();
+      await until(() => !service.state.isLineOut);
+      expect(service.state.gain, Gain.high);
     });
   });
 
@@ -722,8 +779,8 @@ void main() {
     test('设备忙：自动重发一次后成功，界面不报错（协议 7.1）', () async {
       await boot([forms(a)]);
       dspOf(a).injectStatus(ProtocolStatus.busy);
-      await service.setOutputMode(OutputMode.low);
-      expect(service.state.outputMode, OutputMode.low);
+      await service.setGain(Gain.low);
+      expect(service.state.gain, Gain.low);
     });
 
     test('指令还没应答设备就断开：按离线处理', () async {
@@ -741,8 +798,8 @@ void main() {
     await service.ready;
     await expectLater(service.setVolume(10), throwsA(isA<DeviceOfflineException>()));
     await expectLater(service.setMuted(true), throwsA(isA<DeviceOfflineException>()));
-    await expectLater(
-        service.setOutputMode(OutputMode.low), throwsA(isA<DeviceOfflineException>()));
+    await expectLater(service.setGain(Gain.low), throwsA(isA<DeviceOfflineException>()));
+    await expectLater(service.setLoMode(true), throwsA(isA<DeviceOfflineException>()));
   });
 
   test('D-10 本地名称保存在本机，重启后还在', () async {

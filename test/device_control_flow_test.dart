@@ -4,7 +4,7 @@
 import 'package:bt_remote/app.dart';
 import 'package:bt_remote/ble/ble_central.dart';
 import 'package:bt_remote/ble/simulated_ble_central.dart';
-import 'package:bt_remote/models/output_mode.dart';
+import 'package:bt_remote/models/gain.dart';
 import 'package:bt_remote/protocol/messages.dart';
 import 'package:bt_remote/protocol/simulated_dsp.dart';
 import 'package:bt_remote/services/ble_device_service.dart';
@@ -61,7 +61,7 @@ void main() {
       ..add(SimulatedPeripheral(
         id: a,
         dsp: SimulatedDsp(
-          initial: const DeviceStatus(outputMode: OutputMode.high, volume: 64, isMuted: false),
+          initial: const DeviceStatus(gain: Gain.high, volume: 64, isMuted: false),
         ),
       ))
       ..add(SimulatedPeripheral(id: 'F4:4E:FD:12:34:56', name: 'BT05'));
@@ -69,7 +69,7 @@ void main() {
 
     expect(find.text('FORMS'), findsOneWidget);
     expect(find.text('已连接'), findsOneWidget);
-    expect(knobIndex(tester), OutputMode.high.index);
+    expect(knobIndex(tester), Gain.high.index);
     expect(find.text('100'), findsOneWidget, reason: '硬件 64 → 界面 100');
     expect(muted(tester), isFalse);
 
@@ -173,13 +173,15 @@ void main() {
       ..add(SimulatedPeripheral(
         id: b,
         dsp: SimulatedDsp(
-          initial: const DeviceStatus(outputMode: OutputMode.lineOut, volume: 16, isMuted: true),
+          initial: const DeviceStatus(
+              gain: Gain.low, isLineOut: true, volume: 16, isMuted: true),
         ),
       ));
     await launch(tester, history: history);
 
-    // 最近使用的是 b。
-    expect(knobIndex(tester), OutputMode.lineOut.index);
+    // 最近使用的是 b：LO 模式，旋钮置灰，停在设备报的档位 L。
+    expect(knobIndex(tester), Gain.low.index);
+    expect(tester.widget<GainKnob>(find.byType(GainKnob)).enabled, isFalse);
     expect(muted(tester), isTrue);
 
     await tester.tap(find.byTooltip('设备列表'));
@@ -190,7 +192,8 @@ void main() {
     // 在线的排前面：b（历史里最近）、a，然后是离线的。点第二台在线设备。
     await tester.tap(find.text('FORMS').at(2)); // 第 0 个是主页卡片上的
     await tester.pumpAndSettle();
-    expect(knobIndex(tester), OutputMode.mid.index);
+    expect(knobIndex(tester), Gain.mid.index);
+    expect(tester.widget<GainKnob>(find.byType(GainKnob)).enabled, isTrue);
     expect(muted(tester), isFalse);
     expect(find.text('50'), findsOneWidget);
 

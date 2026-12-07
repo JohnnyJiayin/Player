@@ -1,20 +1,26 @@
 import 'package:bt_remote/app.dart';
-import 'package:bt_remote/models/output_target.dart';
+import 'package:bt_remote/models/work_mode.dart';
 import 'package:bt_remote/services/mock_auth_service.dart';
 import 'package:bt_remote/services/mock_chat_service.dart';
 import 'package:bt_remote/services/mock_device_service.dart';
 import 'package:bt_remote/theme/app_theme.dart';
 import 'package:bt_remote/widgets/gain_knob.dart';
+import 'package:bt_remote/widgets/lo_mode_switch.dart';
 import 'package:bt_remote/widgets/mute_switch.dart';
-import 'package:bt_remote/widgets/output_target_switch.dart';
+import 'package:bt_remote/widgets/low_battery.dart';
 import 'package:bt_remote/widgets/radio_dial_volume.dart';
+import 'package:bt_remote/widgets/work_mode_switch.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'connect_device_guide_test.dart' show FakeSystemSettings;
 
-Widget _app() => BtRemoteApp(
-      createDeviceService: MockDeviceService.new,
+/// 旋钮下方 LO 开关的两段：LO、带斜杠的 LO。
+final loOn = find.descendant(of: find.byType(LoModeSwitch), matching: find.byKey(const ValueKey<Object?>(true)));
+final loOff = find.descendant(of: find.byType(LoModeSwitch), matching: find.byKey(const ValueKey<Object?>(false)));
+
+Widget _app({MockDeviceService Function()? device}) => BtRemoteApp(
+      createDeviceService: device ?? MockDeviceService.new,
       // 聊天需要登录（L-01），这里的聊天用例都从已登录开始。
       createAuthService: () => MockAuthService(initialUser: MockAuthService.demoUser),
       createChatService: (_) => MockChatService(failureRate: 0),
@@ -28,7 +34,7 @@ void main() {
     expect(find.text('FORMS'), findsOneWidget);
     expect(find.text('已连接'), findsOneWidget);
     expect(find.byType(MuteSwitch), findsOneWidget);
-    expect(find.text('LO'), findsOneWidget);
+    expect(find.text('LO'), findsNWidgets(2), reason: '旋钮下方开关的两段：LO、带斜杠的 LO');
     expect(find.byType(RadioDialVolume), findsOneWidget);
     expect(find.text('50'), findsOneWidget);
     expect(find.text('增益'), findsNothing);
@@ -36,22 +42,65 @@ void main() {
     expect(find.text('蓝牙'), findsOneWidget);
   });
 
-  testWidgets('输出方式开关：USB / 蓝牙 切换，以 Service 回传为准（延迟 100ms）', (tester) async {
+  testWidgets('C-08 工作模式开关：“蓝牙 | USB”，在旋钮上方，以 Service 回传为准（延迟 100ms）',
+      (tester) async {
     await tester.pumpWidget(_app());
 
-    OutputTarget target() =>
-        tester.widget<OutputTargetSwitch>(find.byType(OutputTargetSwitch)).value;
-    expect(target(), OutputTarget.usb);
+    WorkMode mode() => tester.widget<WorkModeSwitch>(find.byType(WorkModeSwitch)).value;
+    expect(mode(), WorkMode.usb);
+
+    // 蓝牙在左、USB 在右；整个开关在旋钮上方（sprint-2 时 USB / 蓝牙按钮的位置）。
+    final bt = tester.getCenter(find.text('蓝牙'));
+    final usb = tester.getCenter(find.text('USB'));
+    expect(bt.dx, lessThan(usb.dx));
+    expect(tester.getRect(find.byType(WorkModeSwitch)).bottom,
+        lessThanOrEqualTo(tester.getRect(find.byType(GainKnob)).top));
 
     await tester.tap(find.text('蓝牙'));
     await tester.pump();
-    expect(target(), OutputTarget.usb, reason: '设备还没回传');
+    expect(mode(), WorkMode.usb, reason: '设备还没回传');
     await tester.pump(const Duration(milliseconds: 120));
-    expect(target(), OutputTarget.bluetooth);
+    expect(mode(), WorkMode.bluetooth);
 
     await tester.tap(find.text('USB'));
     await tester.pump(const Duration(milliseconds: 120));
-    expect(target(), OutputTarget.usb);
+    expect(mode(), WorkMode.usb);
+  });
+
+  testWidgets('C-08 设备上切换工作模式：开关跟着变', (tester) async {
+    late MockDeviceService service;
+    await tester.pumpWidget(_app(device: () => service = MockDeviceService()));
+    service.switchWorkModeOnDevice(WorkMode.bluetooth);
+    await tester.pump();
+    expect(tester.widget<WorkModeSwitch>(find.byType(WorkModeSwitch)).value, WorkMode.bluetooth);
+  });
+
+  testWidgets('D-03 低电量：顶部横幅 + 卡片图标；关掉后不再弹，恢复正常后图标消失', (tester) async {
+    late MockDeviceService service;
+    await tester.pumpWidget(_app(device: () => service = MockDeviceService()));
+    expect(find.byType(LowBatteryBanner), findsNothing);
+    expect(find.byType(LowBatteryIcon), findsNothing);
+
+    service.setLowBatteryOnDevice(true);
+    await tester.pump();
+    expect(find.text('设备电量低，请及时充电'), findsOneWidget);
+    expect(find.byType(LowBatteryIcon), findsOneWidget);
+    // 横幅在设备卡片上方。
+    expect(tester.getTopLeft(find.byType(LowBatteryBanner)).dy,
+        lessThan(tester.getTopLeft(find.text('FORMS')).dy));
+
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pump();
+    expect(find.byType(LowBatteryBanner), findsNothing);
+    expect(find.byType(LowBatteryIcon), findsOneWidget);
+
+    service.setLowBatteryOnDevice(false);
+    await tester.pump();
+    expect(find.byType(LowBatteryIcon), findsNothing);
+    service.setLowBatteryOnDevice(true);
+    await tester.pump();
+    expect(find.byType(LowBatteryBanner), findsNothing, reason: '同一次连接只弹一次');
+    expect(find.byType(LowBatteryIcon), findsOneWidget);
   });
 
   testWidgets('静音开关以 Service 回传为准（延迟 100ms）', (tester) async {
@@ -125,7 +174,66 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('旋钮指示灯和指示线按档位分色：L 绿、M 黄、H 红、LO 白', (tester) async {
+  testWidgets('C-02 旋钮三档：L 在最左、M 在正中、H 在最右；LO 开关在旋钮下方', (tester) async {
+    await tester.pumpWidget(_app());
+    final knob = find.byType(GainKnob);
+    Offset at(String label) =>
+        tester.getCenter(find.descendant(of: knob, matching: find.text(label)));
+    expect(tester.widget<GainKnob>(knob).labels, ['L', 'M', 'H']);
+    final l = at('L'), m = at('M'), h = at('H');
+    final c = tester.getCenter(knob);
+    expect(l.dx, lessThan(c.dx));
+    expect(h.dx, greaterThan(c.dx));
+    expect((m.dx - c.dx).abs(), lessThan(1), reason: 'M 在正中');
+    expect(m.dy, lessThan(l.dy));
+    expect((l.dy - h.dy).abs(), lessThan(1), reason: 'L、H 左右对称');
+    expect(find.descendant(of: knob, matching: find.text('LO')), findsNothing);
+
+    final lo = find.byType(LoModeSwitch);
+    expect(tester.getTopLeft(lo).dy, greaterThan(tester.getBottomLeft(knob).dy - 1));
+    expect(tester.getTopLeft(lo).dy, lessThan(tester.getTopLeft(find.byType(MuteSwitch)).dy));
+    // 两段都写着 LO：左边是 LO，右边是带斜杠的 LO（不是 LO 模式时选中）。
+    expect(tester.getCenter(loOn).dx, lessThan(tester.getCenter(loOff).dx));
+    expect(tester.widget<LoModeSwitch>(lo).value, isFalse);
+    // 包着文字 LO 的那个 CustomPaint 有没有画斜杠。
+    bool slashed(Finder seg) => tester
+            .widget<CustomPaint>(find
+                .ancestor(
+                    of: find.descendant(of: seg, matching: find.text('LO')),
+                    matching: find.byType(CustomPaint))
+                .first)
+            .foregroundPainter !=
+        null;
+    expect(slashed(loOff), isTrue, reason: '右边那段的 LO 上有斜杠');
+    expect(slashed(loOn), isFalse);
+  });
+
+  testWidgets('C-02 切到 LO：旋钮置灰转不动（和离线时一样）；关掉 LO 恢复', (tester) async {
+    await tester.pumpWidget(_app());
+    GainKnob knob() => tester.widget<GainKnob>(find.byType(GainKnob));
+    expect(knob().enabled, isTrue);
+
+    await tester.tap(loOn);
+    await tester.pump();
+    expect(knob().enabled, isTrue, reason: '设备还没回传');
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(knob().enabled, isFalse);
+    expect(tester.widget<LoModeSwitch>(find.byType(LoModeSwitch)).value, isTrue);
+
+    await tester.tap(find.text('H'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(knob().selectedIndex, 1, reason: 'LO 时点旋钮没反应，还停在 M');
+    expect(find.text('设备已离线'), findsNothing, reason: '不是离线，不提示离线');
+
+    await tester.tap(loOff);
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(knob().enabled, isTrue);
+    await tester.tap(find.text('H'));
+    await tester.pumpAndSettle();
+    expect(knob().selectedIndex, 2);
+  });
+
+  testWidgets('旋钮指示灯和指示线按档位分色：L 绿、M 黄、H 红', (tester) async {
     await tester.pumpWidget(_app());
 
     dynamic knob() => tester
@@ -138,11 +246,9 @@ void main() {
       'L': AppColors.modeLow,
       'M': AppColors.modeMid,
       'H': AppColors.modeHigh,
-      'LO': AppColors.modeLineOut,
     };
     expect(AppColors.modeLow, const Color(0xFF4CAF50));
     expect(AppColors.modeHigh, const Color(0xFFE53935));
-    expect(AppColors.modeLineOut, const Color(0xFFFFFFFF));
 
     for (final MapEntry(key: label, value: color) in expected.entries) {
       await tester.tap(find.text(label));
@@ -152,11 +258,11 @@ void main() {
     }
   });
 
-  testWidgets('LO 输出：音量固定 100，刻度窗不能拖；切回增益档恢复原来的音量', (tester) async {
+  testWidgets('LO 模式：音量固定 100，刻度窗不能拖；关掉 LO 恢复原来的音量', (tester) async {
     await tester.pumpWidget(_app());
     expect(find.text('50'), findsOneWidget);
 
-    await tester.tap(find.text('LO'));
+    await tester.tap(loOn);
     await tester.pumpAndSettle();
     expect(find.text('100'), findsNWidgets(1));
     final dial = find.byType(RadioDialVolume);
@@ -170,7 +276,7 @@ void main() {
     await tester.pumpAndSettle(const Duration(seconds: 1));
     expect(tester.widget<RadioDialVolume>(dial).value, 100);
 
-    await tester.tap(find.text('H'));
+    await tester.tap(loOff);
     await tester.pumpAndSettle();
     expect(find.text('50'), findsOneWidget);
     expect(tester.widget<RadioDialVolume>(dial).enabled, isTrue);

@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import '../models/output_mode.dart';
+import '../models/gain.dart';
+import '../models/work_mode.dart';
 import '../protocol/messages.dart';
 import '../protocol/protocol_constants.dart';
 import '../protocol/simulated_dsp.dart';
@@ -63,7 +64,7 @@ class SimulatedBleCentral implements BleCentral {
 
   /// 演示用的一组设备（`flutter run --dart-define=DEVICE=sim`）。和真机一样，
   /// BLE 都没被系统连上（系统设置里连的是传统蓝牙音频），全靠 App 扫描发现（#74）：
-  /// - 两台新固件的 FORMS
+  /// - 两台新固件的 FORMS；第二台工作在蓝牙模式、电量低（D-03）
   /// - 一台旧固件的 FORMS：连得上，但不应答 → “需要升级固件”（D-08）
   /// - 一台先关着机的 FORMS：在模拟器面板里开机后，App 扫描到并连上
   /// - 一台同样用 FFE0 透传的别家设备：不会自动连；在“添加设备”页手动选它，握手时型号不对 →
@@ -79,11 +80,12 @@ class SimulatedBleCentral implements BleCentral {
             rssi: -67,
             dsp: SimulatedDsp(
               initial: const DeviceStatus(
-                outputMode: OutputMode.high,
+                gain: Gain.high,
                 volume: 41,
                 isMuted: false,
+                workMode: WorkMode.bluetooth,
+                isLowBattery: true,
               ),
-              firmware: const FirmwareVersion(1, 1, 0),
             ),
           ),
           SimulatedPeripheral(
@@ -98,7 +100,8 @@ class SimulatedBleCentral implements BleCentral {
             poweredOn: false,
             dsp: SimulatedDsp(
               initial: const DeviceStatus(
-                outputMode: OutputMode.lineOut,
+                gain: Gain.low,
+                isLineOut: true,
                 volume: 20,
                 isMuted: true,
               ),

@@ -3,13 +3,17 @@ import 'package:flutter/material.dart';
 import '../models/device.dart';
 import '../theme/app_theme.dart';
 import 'firmware_notice.dart';
+import 'low_battery.dart';
 import 'status_dot.dart';
 
 /// 当前设备卡片。离线时仍显示最近使用的设备。
 class DeviceCard extends StatelessWidget {
-  const DeviceCard({super.key, required this.device});
+  const DeviceCard({super.key, required this.device, this.isLowBattery = false});
 
   final Device? device;
+
+  /// 设备报了低电量：名称后面显示低电量图标（D-03）。
+  final bool isLowBattery;
 
   @override
   Widget build(BuildContext context) {
@@ -54,6 +58,10 @@ class DeviceCard extends StatelessWidget {
                 ),
               ),
             ),
+            if (isLowBattery) ...[
+              const SizedBox(width: 8),
+              const LowBatteryIcon(),
+            ],
             const SizedBox(width: 12),
             ConnectionStatus(
               isOnline: online,
