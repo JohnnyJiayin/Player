@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 
 /// 在线：绿点 + "已连接"；离线：灰点 + "离线"；
-/// 在线但不能控制（[warning] 不为空，如“需要升级固件”）：金色点 + 这段文字。
+/// 在线但不能控制（[warning] 不为空，如“需要更新 App”）：金色点 + 这段文字。
 class ConnectionStatus extends StatelessWidget {
   const ConnectionStatus({
     super.key,

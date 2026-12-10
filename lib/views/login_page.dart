@@ -201,6 +201,9 @@ class _LoginPageState extends State<LoginPage> {
   }
 }
 
+/// 品牌 logo 图片。
+const appLogoAsset = 'assets/icon/app_icon.png';
+
 class _Logo extends StatelessWidget {
   const _Logo();
 
@@ -208,19 +211,26 @@ class _Logo extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       children: [
+        // 品牌 logo（和 App 图标同一张图），裁成圆形，外面一圈金色细边。
         Container(
           width: 76,
           height: 76,
-          decoration: BoxDecoration(
+          clipBehavior: Clip.antiAlias,
+          decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.white),
+          foregroundDecoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: AppColors.surface,
             border: Border.all(color: AppColors.gold.withValues(alpha: 0.5)),
           ),
-          child: const Icon(Icons.speaker_rounded, size: 36, color: AppColors.gold),
+          child: Image.asset(
+            appLogoAsset,
+            fit: BoxFit.cover,
+            filterQuality: FilterQuality.medium,
+            semanticLabel: 'Audirect',
+          ),
         ),
         const SizedBox(height: 12),
         Text(
-          '播放器遥控',
+          'Audirect',
           style: Theme.of(context).textTheme.titleLarge?.copyWith(
                 color: AppColors.textPrimary,
                 fontWeight: FontWeight.w600,

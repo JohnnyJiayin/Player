@@ -1,10 +1,11 @@
 import 'package:flutter/foundation.dart';
 
+import '../models/eq_settings.dart';
 import '../models/gain.dart';
 import '../models/work_mode.dart';
 import 'protocol_constants.dart';
 
-/// 各条指令的数据部分（协议 v0.4 第 5、6 节）和 App 模型之间的转换。
+/// 各条指令的数据部分（协议第 5、6 节，硬件方 2026-12-10 版）和 App 模型之间的转换。
 ///
 /// 解码失败（长度不对、取值不在定义里）一律抛 [FormatException]。
 
@@ -139,10 +140,11 @@ class DeviceInfo {
 
 // ---------------------------------------------------------------- 5.2 GET_STATE
 
-/// 协议里的设备状态（v0.4）。
+/// 协议里的设备状态。
 ///
 /// GET_STATE 应答去掉状态码之后（5.2）和 NOTIFY_STATE 上报（6.1）是同样的 6 个字节：
 /// gain、volume、mute、work_mode、lo_mode、low_battery。
+/// 不带 EQ：EQ 是纯 App 调节，由 App 保存（2026-12-10 硬件方确认，GET_STATE 和 NOTIFY_STATE 都去掉了 EQ）。
 /// 界面用的是 0–100 的 `DeviceState`，由 Service 用 `volume_scale.dart` 换算，这里不转。
 @immutable
 class DeviceStatus {
@@ -156,6 +158,7 @@ class DeviceStatus {
   });
 
   /// 数据长度：6 字节（GET_STATE 应答另有 1 字节状态码在前面）。
+  /// 不带 EQ（2026-12-10 硬件方：EQ 是纯 App 调节，GET_STATE 不回 EQ）。
   static const length = 6;
 
   /// 增益 L / M / H。LO 模式下设备填什么还没定（协议第 9 节）。
@@ -222,7 +225,8 @@ class DeviceStatus {
       other.isLowBattery == isLowBattery;
 
   @override
-  int get hashCode => Object.hash(gain, volume, isMuted, workMode, isLineOut, isLowBattery);
+  int get hashCode =>
+      Object.hash(gain, volume, isMuted, workMode, isLineOut, isLowBattery);
 
   @override
   String toString() => 'DeviceStatus(gain: ${gain.label}, level: $volume, muted: $isMuted, '
@@ -245,9 +249,44 @@ abstract final class MuteCodec {
   }
 }
 
+// ---------------------------------------------------------------- 5.9 SET_EQ
+
+/// EQ 的 2 字节“频点 + 增益”（SET_EQ 请求、SET_EQ 应答去掉状态码之后，格式一样）：
+///
+/// - 频点 xx：00–09，依次是 31、63、125、250、500、1K、2K、4K、8K、16K Hz。
+/// - 增益 yy：00–18，对应 -12 dB–+12 dB，步进 1 dB，`0C` = 0 dB（25 档，2026-12-10 硬件方确认）。
+abstract final class EqCodec {
+  static const length = 2;
+
+  /// 增益编码的最大值：+12 dB。
+  static const maxGainCode = 0x18;
+
+  /// 0 dB 的编码。
+  static const zeroGainCode = 0x0C;
+
+  static List<int> encodePoint(EqPoint point) => [
+        _band(point.band),
+        (EqSettings.snap(point.db) / EqSettings.stepDb).round() + zeroGainCode,
+      ];
+
+  static EqPoint decodePoint(List<int> data) {
+    _expectLength(data, length, 'EQ');
+    final code = data[1];
+    if (code > maxGainCode) throw FormatException('EQ 增益编码超出 00–18', code);
+    return EqPoint(_band(data[0]), (code - zeroGainCode) * EqSettings.stepDb);
+  }
+
+  static int _band(int band) {
+    if (band < 0 || band >= EqSettings.bandCount) {
+      throw FormatException('EQ 频点超出 00–09', band);
+    }
+    return band;
+  }
+}
+
 // ---------------------------------------------------------------- 6 主动上报
 
-/// 设备主动上报的内容（第 6 节）。只有 NOTIFY_STATE 一种。
+/// 设备主动上报的内容（第 6 节）：目前只有 NOTIFY_STATE。
 sealed class DeviceNotification {
   const DeviceNotification();
 

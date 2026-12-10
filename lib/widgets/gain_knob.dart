@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -187,6 +188,9 @@ class _GainKnobState extends State<GainKnob>
   double _animTo = 0;
 
   bool _dragging = false;
+
+  /// 这次按下后旋钮真的转过（只是点一下不算，松手时不“咔哒”）。
+  bool _moved = false;
   double? _lastPointerAngle;
   int _dragIndex = 0;
 
@@ -258,6 +262,7 @@ class _GainKnobState extends State<GainKnob>
   void _onPanStart(DragStartDetails details) {
     _controller.stop();
     _dragging = true;
+    _moved = false;
     _lastPointerAngle = _pointerAngle(details.localPosition);
     _dragIndex = _nearest(_angle);
   }
@@ -275,6 +280,7 @@ class _GainKnobState extends State<GainKnob>
     if (delta > 180) delta -= 360;
     if (delta < -180) delta += 360;
 
+    if (delta != 0) _moved = true;
     setState(() {
       _angle = (_angle + delta).clamp(widget.minAngle, widget.maxAngle);
     });
@@ -295,7 +301,7 @@ class _GainKnobState extends State<GainKnob>
     if (!_dragging) return;
     _dragging = false;
     _lastPointerAngle = null;
-    if (settle) {
+    if (settle && _moved) {
       _selectIndex(_nearest(_angle));
     } else {
       _animateTo(_angleOf(_clampedIndex(widget.selectedIndex)));
@@ -347,12 +353,22 @@ class _GainKnobState extends State<GainKnob>
           clipBehavior: Clip.none,
           children: [
             Positioned.fill(
-              child: GestureDetector(
+              // 按下就接管手势：旋钮放在可以上下滑动翻页的页面里（主页 → EQ），
+              // 普通的拖动手势要移动得比翻页远才能认领，竖着拧旋钮会被翻页抢走。
+              child: RawGestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onPanStart: enabled ? _onPanStart : null,
-                onPanUpdate: enabled ? _onPanUpdate : null,
-                onPanEnd: enabled ? _onPanEnd : null,
-                onPanCancel: enabled ? _onPanCancel : null,
+                gestures: {
+                  if (enabled)
+                    _EagerPanGestureRecognizer:
+                        GestureRecognizerFactoryWithHandlers<_EagerPanGestureRecognizer>(
+                      () => _EagerPanGestureRecognizer(debugOwner: this),
+                      (r) => r
+                        ..onStart = _onPanStart
+                        ..onUpdate = _onPanUpdate
+                        ..onEnd = _onPanEnd
+                        ..onCancel = _onPanCancel,
+                    ),
+                },
                 child: CustomPaint(
                   painter: _KnobPainter(
                     angle: _angle,
@@ -819,4 +835,15 @@ class _KnobPainter extends CustomPainter {
       old.style != style ||
       old.lampColor != lampColor ||
       old.indicatorColor != indicatorColor;
+}
+
+/// 手指按下就赢得手势竞争的拖动识别器，外层的滚动 / 翻页拿不到这次触摸。
+class _EagerPanGestureRecognizer extends PanGestureRecognizer {
+  _EagerPanGestureRecognizer({super.debugOwner});
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    super.addAllowedPointer(event);
+    resolve(GestureDisposition.accepted);
+  }
 }

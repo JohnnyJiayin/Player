@@ -1,9 +1,15 @@
 import 'package:bt_remote/app.dart';
+import 'package:bt_remote/models/device_state.dart';
+import 'package:bt_remote/models/eq_settings.dart';
+import 'package:bt_remote/models/gain.dart';
 import 'package:bt_remote/models/work_mode.dart';
 import 'package:bt_remote/services/mock_auth_service.dart';
 import 'package:bt_remote/services/mock_chat_service.dart';
 import 'package:bt_remote/services/mock_device_service.dart';
 import 'package:bt_remote/theme/app_theme.dart';
+import 'package:bt_remote/views/home_page.dart';
+import 'package:bt_remote/widgets/device_card.dart';
+import 'package:bt_remote/widgets/eq_panel.dart';
 import 'package:bt_remote/widgets/gain_knob.dart';
 import 'package:bt_remote/widgets/lo_mode_switch.dart';
 import 'package:bt_remote/widgets/mute_switch.dart';
@@ -19,7 +25,8 @@ import 'chat/fake_chat_files.dart';
 /// 旋钮下方的 LO 圆形按钮：按一下开，再按一下关。
 final loButton = find.byType(LoModeSwitch);
 
-Widget _app({MockDeviceService Function()? device}) => BtRemoteApp(
+Widget _app({MockDeviceService Function()? device, bool showEq = false}) => BtRemoteApp(
+      showEq: showEq,
       createDeviceService: device ?? MockDeviceService.new,
       // 聊天需要登录（L-01），这里的聊天用例都从已登录开始。
       createAuthService: () => MockAuthService(initialUser: MockAuthService.demoUser),
@@ -325,5 +332,80 @@ void main() {
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
     expect(tester.widget<Badge>(find.byType(Badge)).isLabelVisible, isFalse);
+  });
+
+  testWidgets('EQ 默认隐藏：没有 EQ 页，也不能往上滑', (tester) async {
+    await tester.pumpWidget(_app());
+    expect(find.text('EQ'), findsNothing);
+    await tester.fling(find.byType(DeviceCard), const Offset(0, -400), 1500);
+    await tester.pumpAndSettle();
+    expect(find.byType(EqPanel), findsNothing);
+    expect(find.byType(GainKnob), findsOneWidget);
+  });
+
+  group('EQ 页（打开 showEq 时）：主页往上滑接 EQ', () {
+    final eqPage = find.byType(EqPanel);
+
+    testWidgets('在设备卡片上往上滑翻到 EQ 页，点“返回控制”回来', (tester) async {
+      await tester.pumpWidget(_app(showEq: true));
+      expect(eqPage, findsNothing);
+      expect(find.text('EQ'), findsOneWidget, reason: '控制页底部的翻页提示');
+
+      await tester.fling(find.byType(DeviceCard), const Offset(0, -400), 1500);
+      await tester.pumpAndSettle();
+      expect(eqPage, findsOneWidget);
+      expect(find.byType(GainKnob), findsNothing);
+      for (final hz in ['31', '63', '125', '250', '500', '1K', '2K', '4K', '8K', '16K']) {
+        expect(find.text(hz), findsOneWidget);
+      }
+
+      await tester.tap(find.text('返回控制'));
+      await tester.pumpAndSettle();
+      expect(eqPage, findsNothing);
+      expect(find.byType(GainKnob), findsOneWidget);
+    });
+
+    testWidgets('竖着拧旋钮不会翻页', (tester) async {
+      await tester.pumpWidget(_app(showEq: true));
+      final knob = tester.getRect(find.byType(GainKnob));
+      // 从旋钮右侧快速往上甩：是在拧旋钮，不是翻页（同样的手势在设备卡片上会翻页，见上一条）。
+      await tester.flingFrom(knob.centerRight - const Offset(30, -20), const Offset(0, -400), 1500);
+      await tester.pumpAndSettle();
+      expect(eqPage, findsNothing);
+      expect(find.byType(GainKnob), findsOneWidget);
+    });
+
+    testWidgets('往上拖 31Hz 滑块：增益变大，下发给设备；重置回到 0 dB', (tester) async {
+      late MockDeviceService service;
+      await tester.pumpWidget(_app(device: () => service = MockDeviceService(), showEq: true));
+      await tester.tap(find.text('EQ'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Switch), findsNothing, reason: '协议里没有 EQ 总开关');
+
+      final band = find.bySemanticsLabel('31Hz');
+      await tester.drag(band, const Offset(0, -80));
+      await tester.pumpAndSettle();
+      expect(service.state.eq!.bands[0], greaterThan(0));
+      expect(service.state.eq!.changedBands(EqSettings.flat), [0]);
+      expect(eqPage, findsOneWidget, reason: '拖滑块不会翻页');
+
+      await tester.tap(find.text('重置'));
+      await tester.pumpAndSettle();
+      expect(service.state.eq, EqSettings.flat);
+    });
+
+    testWidgets('不知道设备有没有 EQ：EQ 页提示不支持（不提示升级固件）', (tester) async {
+      await tester.pumpWidget(_app(
+        showEq: true,
+        device: () => MockDeviceService(states: {
+          MockDeviceService.defaultDevices.first.id:
+              const DeviceState(gain: Gain.mid, volume: 50, isMuted: false),
+        }),
+      ));
+      await tester.tap(find.text('EQ'));
+      await tester.pumpAndSettle();
+      expect(find.text(HomePage.eqUnsupportedMessage), findsOneWidget);
+      expect(eqPage, findsNothing);
+    });
   });
 }

@@ -5,6 +5,7 @@ import 'package:bt_remote/ble/ble_central.dart';
 import 'package:bt_remote/ble/simulated_ble_central.dart';
 import 'package:bt_remote/models/device.dart';
 import 'package:bt_remote/models/device_state.dart';
+import 'package:bt_remote/models/eq_settings.dart';
 import 'package:bt_remote/models/gain.dart';
 import 'package:bt_remote/models/work_mode.dart';
 import 'package:bt_remote/protocol/messages.dart';
@@ -38,6 +39,9 @@ void main() {
   late BleDeviceService service;
   final services = <BleDeviceService>[];
 
+  /// Service 提示过“请连接 Forms”的设备，按先后顺序。
+  final notForms = <String>[];
+
   BleDeviceService start({
     DeviceHistoryStore? history,
     DeviceNameStore? names,
@@ -57,6 +61,7 @@ void main() {
       noAck: noAck,
     );
     services.add(s);
+    s.notFormsDevices.listen(notForms.add);
     return s;
   }
 
@@ -78,6 +83,7 @@ void main() {
   SimulatedDsp dspOf(String id) => central.peripheral(id).dsp;
 
   setUp(() {
+    notForms.clear();
     central = SimulatedBleCentral(latency: const Duration(milliseconds: 1));
   });
 
@@ -101,8 +107,10 @@ void main() {
       expect(service.currentDevice?.id, a);
       await until(() => service.state.gain == Gain.high);
       // 硬件 40 → 界面 63（除以 0.64 向上取整）。
-      expect(service.state, const DeviceState(gain: Gain.high, volume: 63, isMuted: true));
-      expect(dspOf(a).received.map((f) => f.cmd).take(2), [Cmd.getDeviceInfo, Cmd.getState]);
+      expect(service.state,
+          const DeviceState(gain: Gain.high, volume: 63, isMuted: true, eq: EqSettings.flat));
+      expect(dspOf(a).received.map((f) => f.cmd).take(2),
+          [Cmd.getDeviceInfo, Cmd.getState]);
       expect(service.deviceInfoOf(a)?.model, DeviceModel.forms);
     });
 
@@ -131,6 +139,7 @@ void main() {
       await service.refresh();
       await service.refresh();
       expect(dspOf(b).received.length, asked, reason: '确认不是我方设备后不再握手');
+      expect(notForms, [b], reason: '断开后提示请连接 Forms，只提示一次');
     });
 
     test('名称是 FORMS 但没有透传服务：不显示', () async {
@@ -142,6 +151,8 @@ void main() {
       await until(() => !central.isConnected(b));
 
       expect(service.devices.map((d) => d.id), [a]);
+      await until(() => notForms.isNotEmpty);
+      expect(notForms, [b], reason: '提示请连接 Forms');
     });
 
     test('回到前台（refresh）时找到刚在系统设置里连上的设备', () async {
@@ -377,9 +388,10 @@ void main() {
 
       expect(currents, [b]);
       expect(service.state,
-          const DeviceState(gain: Gain.low, isLineOut: true, volume: 100, isMuted: false));
+          const DeviceState(
+              gain: Gain.low, isLineOut: true, volume: 100, isMuted: false, eq: EqSettings.flat));
       expect(dspOf(b).received.skip(before).map((f) => f.cmd), [Cmd.getState],
-          reason: '切换时重新读一次状态');
+          reason: '切换时重新读一次状态（EQ 在里面）');
 
       await service.setMuted(true);
       expect(dspOf(b).status.isMuted, isTrue);
@@ -402,30 +414,53 @@ void main() {
     });
   });
 
-  group('D-08 旧固件', () {
-    test('GET_DEVICE_INFO 没应答：在线但需要升级固件，不能控制，不记入历史', () async {
-      final history = InMemoryDeviceHistoryStore();
-      await boot([forms(a, dsp: SimulatedDsp(legacyFirmware: true))], history: history);
+  group('握手检验不通过：当作不是 Forms，断开蓝牙，提示请连接 Forms；不提示升级固件（2026-12-10 硬件方）', () {
+    /// 启动后等 App 对 [id] 发过 [times] 次 GET_DEVICE_INFO（每次检验不通过都断开、下一轮重试）。
+    Future<void> bootFailing(SimulatedPeripheral p, {DeviceHistoryStore? history, int times = 2}) async {
+      central.add(p);
+      service = start(history: history);
+      await service.ready;
+      await until(
+          () => dspOf(p.id).received.where((f) => f.cmd == Cmd.getDeviceInfo).length >= times,
+          reason: '断开后应该重试');
+    }
 
-      expect(
-          service.currentDevice,
-          const Device(
-              id: a,
-              name: 'FORMS',
-              isOnline: true,
-              problem: DeviceProblem.firmwareUpdateRequired));
-      expect(service.currentDevice!.canControl, isFalse);
+    test('GET_DEVICE_INFO 没应答：断开蓝牙，不显示、不能控制、不记入历史；稍后重试', () async {
+      final history = InMemoryDeviceHistoryStore();
+      await bootFailing(forms(a, dsp: SimulatedDsp(legacyFirmware: true)), history: history);
+      expect(service.devices, isEmpty);
+      expect(service.currentDevice, isNull);
+      expect(dspOf(a).received.map((f) => f.cmd).toSet(), {Cmd.getDeviceInfo},
+          reason: '检验不通过，不发 GET_STATE');
       await expectLater(service.setVolume(10), throwsA(isA<DeviceOfflineException>()));
       expect(await history.load(), isEmpty);
-
-      central.powerOff(a);
-      await until(() => service.devices.isEmpty);
-      expect(service.currentDevice, isNull);
+      expect(notForms, [a], reason: '重试了好几次，只提示一次');
     });
 
-    test('设备不认 App 的协议版本（回状态码 05）：需要升级固件', () async {
-      await boot([forms(a, dsp: SimulatedDsp(protocolVersion: 0x02))]);
-      expect(device(a).problem, DeviceProblem.firmwareUpdateRequired);
+    test('检验不通过后断开蓝牙连接', () async {
+      await bootFailing(forms(a, dsp: SimulatedDsp(legacyFirmware: true)), times: 1);
+      await until(() => !central.isConnected(a), reason: '没有断开');
+      expect(service.devices, isEmpty);
+    });
+
+    test('设备不认 App 的协议版本（回状态码 05）：同样断开，不显示，提示请连接 Forms', () async {
+      await bootFailing(forms(a, dsp: SimulatedDsp(protocolVersion: 0x02)));
+      expect(service.devices, isEmpty);
+      expect(notForms, [a]);
+    });
+
+    test('一次没应答提示过，之后连上了；再检验不通过时会再提示一次', () async {
+      final dsp = SimulatedDsp()..dropReplies(); // 第一次 GET_DEVICE_INFO 的应答丢了
+      await bootFailing(forms(a, dsp: dsp), times: 1);
+      await until(() => service.devices.any((d) => d.id == a && d.isOnline), reason: '下一轮连上');
+      expect(notForms, [a]);
+
+      central.powerOff(a);
+      await until(() => !service.devices.any((d) => d.id == a && d.isOnline));
+      dsp.dropReplies(times: 1000); // 之后都不应答
+      central.powerOn(a, systemConnected: true);
+      await until(() => notForms.length == 2, reason: '连上过之后再不通过要再提示');
+      expect(notForms, [a, a]);
     });
 
     test('设备的协议版本比 App 新：提示更新 App，不能控制', () async {
@@ -495,6 +530,7 @@ void main() {
       expect(service.devices.map((d) => d.id), [a]);
       expect(service.currentDevice?.id, a);
       expect(central.isConnected(b), isFalse);
+      expect(notForms, isEmpty, reason: '手动添加的由添加设备页自己提示，主页不重复提示');
     });
 
     test('连不上（设备已经关机、走远）：DeviceConnectException', () async {
@@ -507,13 +543,13 @@ void main() {
       expect(service.currentDevice?.id, a);
     });
 
-    test('固件太旧的播放器：照样加进来，显示需要升级固件', () async {
+    test('固件不应答的播放器：握手检验不通过，当作不是 Forms（DeviceNotSupportedException），不提示升级固件', () async {
       central.add(SimulatedPeripheral(
           id: b, name: 'BT05', systemConnected: false, dsp: SimulatedDsp(legacyFirmware: true)));
       await boot([forms(a)]);
-      await service.addDevice(b);
-      expect(service.currentDevice?.id, b);
-      expect(service.currentDevice?.problem, DeviceProblem.firmwareUpdateRequired);
+      await expectLater(service.addDevice(b), throwsA(isA<DeviceNotSupportedException>()));
+      expect(service.currentDevice?.id, a);
+      expect(service.devices.map((d) => d.id), isNot(contains(b)));
     });
 
     test('已经在线的设备：直接切换过去', () async {
@@ -558,7 +594,8 @@ void main() {
           const Device(id: a, name: 'FORMS', isOnline: true));
       expect(service.currentDevice!.canControl, isTrue);
       expect(dspOf(a).received, isEmpty, reason: '不发 GET_DEVICE_INFO / GET_STATE');
-      expect(service.state, const DeviceState.initial());
+      expect(service.state, const DeviceState.initial().copyWith(eq: () => EqSettings.flat),
+          reason: '读不到 EQ，按出厂状态显示，能发 SET_EQ');
 
       final watch = Stopwatch()..start();
       await service.setVolume(78);
@@ -704,7 +741,8 @@ void main() {
               isMuted: false,
               workMode: WorkMode.bluetooth,
               isLineOut: true,
-              isLowBattery: true));
+              isLowBattery: true,
+              eq: EqSettings.flat));
     });
 
     test('设备上切换工作模式（NOTIFY_STATE）：界面跟着变', () async {
@@ -731,7 +769,8 @@ void main() {
       await boot([forms(a)]);
       dspOf(a).pressButtons(gain: Gain.low, volume: 8, muted: true);
       await until(() => service.state.isMuted);
-      expect(service.state, const DeviceState(gain: Gain.low, volume: 13, isMuted: true));
+      expect(service.state,
+          const DeviceState(gain: Gain.low, volume: 13, isMuted: true, eq: EqSettings.flat));
     });
 
     test('设备上切到 LO / 关掉 LO：界面跟着变，增益档位保留', () async {
@@ -747,10 +786,49 @@ void main() {
     });
   });
 
+  group('EQ（协议 5.9）', () {
+    test('连上后 EQ 是 App 记住的曲线（新设备是平的）；SET_EQ 只下发一个频点，以应答为准', () async {
+      await boot([forms(a)]);
+      await until(() => service.state.eq != null);
+      expect(service.state.eq, EqSettings.flat);
+
+      await service.setEq(const EqPoint(1, 5));
+      await service.setEq(const EqPoint(9, -6));
+      expect(service.state.eq, EqSettings.flat.withBand(1, 5).withBand(9, -6));
+      expect(dspOf(a).eq.bands[9], -6);
+      expect(dspOf(a).received.last.cmd, Cmd.setEq);
+      expect(dspOf(a).received.last.payload, [0x09, 0x06]);
+    });
+
+    test('设备上按键（NOTIFY_STATE）和重读状态（GET_STATE）不影响 App 的 EQ 曲线', () async {
+      await boot([forms(a)]);
+      await until(() => service.state.eq != null);
+      await service.setEq(const EqPoint(0, 6));
+      await service.setEq(const EqPoint(9, -6));
+      dspOf(a).pressButtons(muted: true);
+      await until(() => service.state.isMuted);
+      expect(service.state.eq!.bands[0], 6);
+      expect(service.state.eq!.bands[9], -6);
+      await service.selectDevice(a); // 切换设备时重读 GET_STATE
+      expect(dspOf(a).received.last.cmd, Cmd.getState);
+      expect(service.state.eq, EqSettings.flat.withBand(0, 6).withBand(9, -6));
+    });
+
+    test('不支持 EQ 的固件（SET_EQ 回 02）：抛 DeviceCommandException，其他照常能控制', () async {
+      await boot([forms(a, dsp: SimulatedDsp(unsupportedCommands: {Cmd.setEq}))]);
+      await until(() => service.state.gain == Gain.mid && service.currentDevice!.canControl);
+      await expectLater(
+          service.setEq(const EqPoint(0, 6)), throwsA(isA<DeviceCommandException>()));
+      expect(service.state.eq, EqSettings.flat);
+      await service.setMuted(true);
+      expect(service.state.isMuted, isTrue);
+    });
+  });
+
   group('C-06 指令失败', () {
     test('2 秒（测试里缩短）没应答：把当前值重新推给界面，抛 DeviceCommandException', () async {
       await boot([forms(a)]);
-      await until(() => dspOf(a).received.length >= 2);
+      await until(() => service.state.eq != null);
       final states = <DeviceState>[];
       service.stateStream.listen(states.add);
 

@@ -9,7 +9,7 @@ import '../services/device_service.dart';
 class AddDeviceViewModel extends ChangeNotifier {
   AddDeviceViewModel(this._service);
 
-  static const notSupportedMessage = '这台设备不是 FORMS 播放器';
+  static const notSupportedMessage = '这台设备不是 Forms 播放器，请连接 Forms';
   static const connectFailedMessage = '连接失败，请把播放器靠近手机后重试';
   static const scanFailedMessage = '搜索失败，请确认手机蓝牙已打开、并允许 App 使用蓝牙';
 

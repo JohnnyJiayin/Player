@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/device.dart';
 import '../theme/app_theme.dart';
-import 'firmware_notice.dart';
+import 'device_problem_notice.dart';
 import 'low_battery.dart';
 import 'status_dot.dart';
 

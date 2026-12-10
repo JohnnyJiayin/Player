@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../models/device.dart';
 import '../models/device_state.dart';
+import '../models/eq_settings.dart';
 import '../models/gain.dart';
 import '../models/work_mode.dart';
 import '../protocol/volume_scale.dart';
@@ -25,6 +26,9 @@ class DeviceViewModel extends ChangeNotifier {
       _service.currentDeviceStream.listen(_onCurrentDevice),
       _service.stateStream.listen(_onState),
       _service.bluetoothStatusStream.listen(_onBluetooth),
+      _service.notFormsDevices.listen((_) {
+        if (!_disposed) _notForms.add(null);
+      }),
     ]);
     _checkLowBattery();
   }
@@ -34,6 +38,9 @@ class DeviceViewModel extends ChangeNotifier {
 
   /// C-06 的提示文字。
   static const commandFailedMessage = '设置失败，请重试';
+
+  /// 自动连上的设备不是 Forms、已经断开时的提示。
+  static const notFormsMessage = '连接的设备不是 Forms 播放器，已断开。请连接 Forms';
 
   /// 拖动时 setVolume 的最小调用间隔。
   static const volumeThrottle = Duration(milliseconds: 100);
@@ -49,6 +56,7 @@ class DeviceViewModel extends ChangeNotifier {
   DeviceState _state;
   BluetoothStatus _bluetooth;
   final _commandFailures = StreamController<void>.broadcast();
+  final _notForms = StreamController<void>.broadcast();
 
   bool _isDraggingVolume = false;
   int? _pendingVolume;
@@ -70,7 +78,7 @@ class DeviceViewModel extends ChangeNotifier {
 
   bool get isOnline => _current?.isOnline ?? false;
 
-  /// 当前设备在线并且能控制（不是“需要升级固件”）。控制项是否可用看这个。
+  /// 当前设备在线并且能控制（不是“需要更新 App”）。控制项是否可用看这个。
   bool get canControl => _current?.canControl ?? false;
 
   /// 当前设备在线但不能控制的原因（D-08）；没有问题时为 null。
@@ -82,6 +90,9 @@ class DeviceViewModel extends ChangeNotifier {
   /// 指令失败（C-06）：每失败一次发一个事件，界面提示 [commandFailedMessage]。
   /// 这时界面上的值已经恢复成设备当前的值。
   Stream<void> get commandFailures => _commandFailures.stream;
+
+  /// 自动连上的设备不是 Forms，已经断开：每次发一个事件，界面提示 [notFormsMessage]。
+  Stream<void> get notFormsDetected => _notForms.stream;
 
   /// 一台设备都没有（没有在线设备，也没有历史设备）。
   bool get hasNoDevice => _devices.isEmpty && _current == null;
@@ -276,6 +287,130 @@ class DeviceViewModel extends ChangeNotifier {
     _isDraggingVolume = false;
   }
 
+  // ---------------------------------------------------------------- EQ
+  //
+  // EQ 界面目前隐藏（`FeatureFlags.eq`），这里的逻辑先做好、有测试，硬件好了直接打开。
+
+  /// 界面上显示的 EQ：拖动中和等设备回传时是手指的位置，其余时候是设备回传的。
+  /// 不知道设备有没有 EQ 时为 null。
+  EqSettings? get eq => _pendingEq ?? _state.eq;
+
+  bool get supportsEq => _state.eq != null;
+
+  /// EQ 滑块和重置能不能用。
+  bool get canAdjustEq => canControl && supportsEq;
+
+  EqSettings? _pendingEq;
+  EqSettings? _lastSentEq;
+  EqSettings? _queuedEq;
+  bool _isDraggingEq = false;
+  Timer? _eqThrottleTimer;
+  Timer? _pendingEqTimer;
+  int _eqSeq = 0;
+
+  /// 所有频点恢复成 0 dB：每个不是 0 dB 的频点各发一条 SET_EQ（协议一次只设一个频点）。
+  void resetEq() {
+    final current = eq;
+    if (!canAdjustEq || current == null || current.isFlat) return;
+    _resetEqInteraction();
+    _commitEq(EqSettings.flat);
+  }
+
+  /// 开始拖某个 EQ 滑块。
+  void onEqChangeStart() {
+    if (!canAdjustEq) return;
+    _isDraggingEq = true;
+    _pendingEqTimer?.cancel();
+    _lastSentEq = null;
+  }
+
+  /// 拖动第 [band] 个频点：滑块跟手，每 [volumeThrottle] 最多下发一次 SET_EQ（第 7.2 节）。
+  void onEqBandChanged(int band, double db) {
+    final current = eq;
+    if (!canAdjustEq || current == null) return;
+    _isDraggingEq = true;
+    final next = current.withBand(band, db);
+    if (next != _pendingEq) {
+      _pendingEq = next;
+      notifyListeners();
+    }
+    if (_eqThrottleTimer == null) {
+      if (_changesDeviceEq(next)) {
+        _sendEq(next);
+        _eqThrottleTimer = Timer(volumeThrottle, _onEqThrottleTick);
+      }
+    } else {
+      _queuedEq = next;
+    }
+  }
+
+  /// 松手：取消排队的值，最终值和最近一次下发的不同时再发一次。
+  void onEqChangeEnd() {
+    if (!canControl || !_isDraggingEq) return;
+    _isDraggingEq = false;
+    _cancelEqThrottle();
+    final last = _pendingEq;
+    if (last != null) _commitEq(last);
+  }
+
+  void _onEqThrottleTick() {
+    _eqThrottleTimer = null;
+    final queued = _queuedEq;
+    _queuedEq = null;
+    if (queued != null && _changesDeviceEq(queued)) {
+      _sendEq(queued);
+      _eqThrottleTimer = Timer(volumeThrottle, _onEqThrottleTick);
+    }
+  }
+
+  /// 和最近一次下发的（没有的话是设备回传的）相比，有改动的频点。
+  List<int> _eqChanges(EqSettings v) => v.changedBands(_lastSentEq ?? _state.eq ?? EqSettings.flat);
+
+  bool _changesDeviceEq(EqSettings v) => _eqChanges(v).isNotEmpty;
+
+  /// 需要时发出 [v]，并让界面停在这个值，直到设备回传或超时。
+  void _commitEq(EqSettings v) {
+    _pendingEq = v;
+    if (_changesDeviceEq(v)) _sendEq(v);
+    _pendingEqTimer?.cancel();
+    _pendingEqTimer = Timer(_pendingVolumeTimeout, () {
+      _pendingEq = null;
+      notifyListeners();
+    });
+    notifyListeners();
+  }
+
+  /// 有改动的频点各发一条 SET_EQ（拖动时一般只有一个）。
+  void _sendEq(EqSettings v) {
+    final changes = _eqChanges(v);
+    _lastSentEq = v;
+    for (final band in changes) {
+      final seq = ++_eqSeq;
+      // 只有最后发出的那条失败才把界面拉回设备当前值（同音量）。
+      _guard(_service.setEq(EqPoint(band, v.bands[band])), onFailed: () {
+        if (seq != _eqSeq || _isDraggingEq) return;
+        _pendingEqTimer?.cancel();
+        _pendingEqTimer = null;
+        _pendingEq = null;
+      });
+    }
+  }
+
+  void _cancelEqThrottle() {
+    _eqThrottleTimer?.cancel();
+    _eqThrottleTimer = null;
+    _queuedEq = null;
+  }
+
+  void _resetEqInteraction() {
+    _cancelEqThrottle();
+    _pendingEqTimer?.cancel();
+    _pendingEqTimer = null;
+    _pendingEq = null;
+    _lastSentEq = null;
+    _isDraggingEq = false;
+  }
+
   // ---------------------------------------------------------------- Service 推送
 
   void _onDevices(List<Device> devices) {
@@ -289,11 +424,13 @@ class DeviceViewModel extends ChangeNotifier {
   void _onCurrentDevice(Device? device) {
     if (device?.id != _current?.id) {
       _resetVolumeInteraction();
+      _resetEqInteraction();
       _lowBatteryBanner = false;
     }
     _current = device;
     if (!canControl) {
       _resetVolumeInteraction();
+      _resetEqInteraction();
       _lowBatteryBanner = false;
       if (device != null && !device.isOnline) _lowBatteryWarned.remove(device.id);
     }
@@ -325,6 +462,13 @@ class DeviceViewModel extends ChangeNotifier {
       _pendingVolumeTimer?.cancel();
       _pendingVolumeTimer = null;
     }
+    if (state.eq == null) {
+      _resetEqInteraction();
+    } else if (!_isDraggingEq && _pendingEq == state.eq) {
+      _pendingEq = null;
+      _pendingEqTimer?.cancel();
+      _pendingEqTimer = null;
+    }
     notifyListeners();
   }
 
@@ -355,7 +499,10 @@ class DeviceViewModel extends ChangeNotifier {
     }
     _cancelThrottle();
     _pendingVolumeTimer?.cancel();
+    _cancelEqThrottle();
+    _pendingEqTimer?.cancel();
     _commandFailures.close();
+    _notForms.close();
     super.dispose();
   }
 }

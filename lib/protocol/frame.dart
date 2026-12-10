@@ -6,7 +6,7 @@ import 'protocol_constants.dart';
 /// 一帧数据（第 3 节）：
 ///
 /// ```
-/// A5 5A | 版本 | 序号 | 指令码 | 长度 | 数据 ... | CRC
+/// A5 5A | 版本 | 序号 | 指令码 | 长度 | 数据 ... | CRC | AA 55
 /// ```
 @immutable
 class Frame {
@@ -39,7 +39,7 @@ class Frame {
   Uint8List encode() {
     final body = [version, seq, cmd, payload.length, ...payload];
     return Uint8List.fromList(
-        [Protocol.header0, Protocol.header1, ...body, crc8(body)]);
+        [Protocol.header0, Protocol.header1, ...body, crc8(body), Protocol.tail0, Protocol.tail1]);
   }
 
   /// 解码一个完整的帧，[bytes] 必须正好是一帧；格式或 CRC 不对时抛 [FormatException]。
@@ -91,7 +91,7 @@ class DecodedFrame extends DecodeEvent {
   final Frame frame;
 }
 
-/// 帧头和长度都对，但 CRC 错。设备端据此回 ERROR 帧，并尽量带回原序号（第 7.1 节）。
+/// 帧头和长度都对，但 CRC 错或帧尾不是 `AA 55`。设备端据此回 ERROR 帧，并尽量带回原序号（第 7.1 节）。
 class CorruptedFrame extends DecodeEvent {
   const CorruptedFrame({required this.seq, required this.cmd});
 
@@ -102,8 +102,8 @@ class CorruptedFrame extends DecodeEvent {
 
 /// 从字节流里切出完整的帧（第 2 节：模块到 DSP 的串口可能拆分或合并数据）。
 ///
-/// 规则：找帧头 `A5 5A` → 读长度 → 等够整帧 → 校验 CRC。
-/// 长度超出上限或 CRC 错时，丢掉当前帧头的第一个字节，从下一个字节重新找帧头。
+/// 规则：找帧头 `A5 5A` → 读长度 → 等够整帧 → 校验 CRC 和帧尾 `AA 55`。
+/// 长度超出上限、CRC 错或帧尾不对时，丢掉当前帧头的第一个字节，从下一个字节重新找帧头。
 class FrameDecoder {
   final List<int> _buf = [];
 
@@ -137,8 +137,10 @@ class FrameDecoder {
       final total = Protocol.frameOverhead + len;
       if (_buf.length < total) break;
 
-      final body = _buf.sublist(2, total - 1);
-      if (crc8(body) == _buf[total - 1]) {
+      // 帧头(2) | 版本 … 数据 | CRC | 帧尾(2)
+      final body = _buf.sublist(2, total - 3);
+      final tailOk = _buf[total - 2] == Protocol.tail0 && _buf[total - 1] == Protocol.tail1;
+      if (tailOk && crc8(body) == _buf[total - 3]) {
         events.add(DecodedFrame(Frame(
           version: body[0],
           seq: body[1],
