@@ -2,10 +2,19 @@ import 'package:flutter/material.dart';
 
 import '../models/chat_message.dart';
 import '../theme/app_theme.dart';
+import 'chat_attachment_view.dart';
 
 /// 一条聊天消息：我发的靠右（金底黑字），对方的靠左（深灰底白字）。
+/// 图片消息直接显示图片（不加气泡底色），文件消息是一张文件卡片（U-05）。
 class ChatBubble extends StatelessWidget {
-  const ChatBubble({super.key, required this.message, this.onRetry, this.peerIsUser = false});
+  const ChatBubble({
+    super.key,
+    required this.message,
+    this.onRetry,
+    this.peerIsUser = false,
+    this.loadAttachment,
+    this.openFile,
+  });
 
   final ChatMessage message;
 
@@ -16,6 +25,12 @@ class ChatBubble extends StatelessWidget {
   /// 发送失败时点击感叹号（或气泡）重发。
   final VoidCallback? onRetry;
 
+  /// 取图片 / 文件内容；不传时附件只显示一行摘要。
+  final AttachmentLoader? loadAttachment;
+
+  /// 用系统打开文件。
+  final FileOpener? openFile;
+
   static const _avatarSize = 32.0;
   static const _avatarGap = 8.0;
 
@@ -25,27 +40,54 @@ class ChatBubble extends StatelessWidget {
     final maxBubbleWidth = MediaQuery.sizeOf(context).width * 0.70;
     final failed = isMe && message.status == MessageStatus.failed;
 
-    Widget bubble = Container(
-      constraints: BoxConstraints(maxWidth: maxBubbleWidth),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: isMe ? AppColors.gold : AppColors.surface,
-        border: isMe ? null : Border.all(color: AppColors.divider),
-        borderRadius: BorderRadius.only(
-          topLeft: const Radius.circular(18),
-          topRight: const Radius.circular(18),
-          bottomLeft: Radius.circular(isMe ? 18 : 4),
-          bottomRight: Radius.circular(isMe ? 4 : 18),
-        ),
-      ),
-      child: Text(
-        message.text,
-        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: isMe ? AppColors.onGold : AppColors.textPrimary,
-              height: 1.4,
-            ),
+    final decoration = BoxDecoration(
+      color: isMe ? AppColors.gold : AppColors.surface,
+      border: isMe ? null : Border.all(color: AppColors.divider),
+      borderRadius: BorderRadius.only(
+        topLeft: const Radius.circular(18),
+        topRight: const Radius.circular(18),
+        bottomLeft: Radius.circular(isMe ? 18 : 4),
+        bottomRight: Radius.circular(isMe ? 4 : 18),
       ),
     );
+    final attachment = message.attachment;
+    final load = loadAttachment;
+    final open = openFile;
+
+    Widget bubble;
+    if (attachment != null && load != null && attachment.isImage) {
+      bubble = ChatImageAttachment(
+        message: message,
+        load: load,
+        maxWidth: MediaQuery.sizeOf(context).width * 0.6,
+      );
+    } else if (attachment != null && load != null && open != null) {
+      bubble = Material(
+        type: MaterialType.transparency,
+        child: Ink(
+          decoration: decoration,
+          child: ChatFileAttachment(
+            message: message,
+            load: load,
+            open: open,
+            maxWidth: maxBubbleWidth,
+          ),
+        ),
+      );
+    } else {
+      bubble = Container(
+        constraints: BoxConstraints(maxWidth: maxBubbleWidth),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: decoration,
+        child: Text(
+          message.preview,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: isMe ? AppColors.onGold : AppColors.textPrimary,
+                height: 1.4,
+              ),
+        ),
+      );
+    }
     if (failed && onRetry != null) {
       bubble = GestureDetector(onTap: onRetry, child: bubble);
     }

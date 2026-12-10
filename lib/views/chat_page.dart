@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/chat_message.dart';
+import '../services/chat_files.dart';
+import '../services/chat_service.dart';
 import '../theme/app_theme.dart';
 import '../viewmodels/admin_inbox_view_model.dart';
 import '../viewmodels/chat_view_model.dart';
@@ -63,6 +65,40 @@ class _ChatPageState extends State<ChatPage> {
     super.dispose();
   }
 
+  ChatFiles get _files => context.read<ChatFiles>();
+
+  static String get tooLargeMessage =>
+      '文件不能超过 ${ChatService.maxAttachmentBytes ~/ (1024 * 1024)}MB';
+
+  /// U-05：点“+”选相册 / 拍照 / 文件，选好直接发送。
+  Future<void> _pickAndSend() async {
+    final source = await showModalBottomSheet<_AttachSource>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => const _AttachSheet(),
+    );
+    if (source == null || !mounted) return;
+    final files = _files;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final attachment = switch (source) {
+        _AttachSource.gallery => await files.pickImage(camera: false),
+        _AttachSource.camera => await files.pickImage(camera: true),
+        _AttachSource.file => await files.pickFile(),
+      };
+      if (attachment == null || !mounted) return;
+      if (!_vm.sendAttachment(attachment)) _toast(messenger, tooLargeMessage);
+    } on ChatFilesException catch (e) {
+      _toast(messenger, e.message);
+    }
+  }
+
+  static void _toast(ScaffoldMessengerState messenger, String text) {
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
   /// 离顶部还有这么远时就开始加载更早的消息。
   static const _loadOlderThreshold = 200.0;
 
@@ -106,6 +142,12 @@ class _ChatPageState extends State<ChatPage> {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                 itemCount: messages.length + (loading ? 1 : 0),
+                // 来了新消息时下标都会变：按 key 找回原来的气泡，不重建（图片不会闪一下重新加载）。
+                findChildIndexCallback: (key) {
+                  if (key is! ValueKey<String>) return null;
+                  final i = messages.indexWhere((m) => m.id == key.value);
+                  return i < 0 ? null : messages.length - 1 - i;
+                },
                 itemBuilder: (context, index) {
                   // 最后一项在最顶部：加载更早消息的指示。
                   if (index == messages.length) return const _HistoryLoadingIndicator();
@@ -114,6 +156,8 @@ class _ChatPageState extends State<ChatPage> {
                   return ChatBubble(
                     key: ValueKey(m.id),
                     message: m,
+                    loadAttachment: _vm.loadAttachment,
+                    openFile: (path) => _files.open(path),
                     // 管理员看到的对方是用户，不是客服。
                     peerIsUser: widget.conversationId != null,
                     onRetry: m.status == MessageStatus.failed
@@ -124,7 +168,43 @@ class _ChatPageState extends State<ChatPage> {
               ),
             ),
           ),
-          ChatInputBar(onSend: _vm.send),
+          ChatInputBar(onSend: _vm.send, onAttach: _pickAndSend),
+        ],
+      ),
+    );
+  }
+}
+
+enum _AttachSource { gallery, camera, file }
+
+/// 点“+”弹出的选项。
+class _AttachSheet extends StatelessWidget {
+  const _AttachSheet();
+
+  @override
+  Widget build(BuildContext context) {
+    Widget item(IconData icon, String label, _AttachSource source) => ListTile(
+          leading: Icon(icon, color: AppColors.gold),
+          title: Text(label),
+          onTap: () => Navigator.of(context).pop(source),
+        );
+    return SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          item(Icons.photo_library_outlined, '相册', _AttachSource.gallery),
+          item(Icons.photo_camera_outlined, '拍照', _AttachSource.camera),
+          item(Icons.insert_drive_file_outlined, '文件', _AttachSource.file),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+            child: Text(
+              '单个文件不超过 ${ChatService.maxAttachmentBytes ~/ (1024 * 1024)}MB',
+              style: Theme.of(context)
+                  .textTheme
+                  .labelSmall
+                  ?.copyWith(color: AppColors.textSecondary),
+            ),
+          ),
         ],
       ),
     );

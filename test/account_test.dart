@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'connect_device_guide_test.dart' show FakeSystemSettings;
+import 'chat/fake_chat_files.dart';
 
 /// 退出登录（L-06）和注销账号（L-07），跑在整套 App + Mock 服务上。
 late MockAuthService _auth;
@@ -27,6 +28,7 @@ Widget _app({bool admin = false}) {
     createAuthService: () => _auth,
     createChatService: (a) => MockChatService(auth: a, failureRate: 0),
     createSystemSettings: FakeSystemSettings.new,
+    createChatFiles: FakeChatFiles.new,
   );
 }
 

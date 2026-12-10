@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.errors import ApiError, not_found
 from app.models.account import ROLE_ADMIN, ROLE_USER, User
 from app.models.base import utcnow
-from app.models.chat import Conversation, Message
+from app.models.chat import Attachment, Conversation, Message
 
 TEXT_MAX = 2000
 PAGE_DEFAULT = 30
@@ -200,10 +200,29 @@ def clean_text(text: str) -> str:
 
 
 async def send_message(
-    session: AsyncSession, sender: User, conv: Conversation, client_msg_id: uuid.UUID, text: str
+    session: AsyncSession,
+    sender: User,
+    conv: Conversation,
+    client_msg_id: uuid.UUID,
+    text: str,
+    attachment_id: uuid.UUID | None = None,
 ) -> tuple[Message, bool]:
-    """写入一条消息。按 (sender_id, client_msg_id) 去重：重复时返回已有那条，created=False。"""
-    text = clean_text(text)
+    """写入一条消息。按 (sender_id, client_msg_id) 去重：重复时返回已有那条，created=False。
+
+    带 attachment_id 的是图片 / 文件消息（U-05）：附件必须是发送人自己在这个会话里上传的，
+    而且还没被别的消息用过。
+    """
+    if attachment_id is None:
+        text, type_ = clean_text(text), "text"
+    else:
+        attachment = await session.get(Attachment, attachment_id)
+        if (
+            attachment is None
+            or attachment.conversation_id != conv.id
+            or attachment.uploader_id != sender.id
+        ):
+            raise ApiError(400, "invalid_attachment", "附件不存在，请重新发送")
+        text, type_ = "", attachment.kind
     now = utcnow()
     stmt = (
         insert(Message)
@@ -212,11 +231,13 @@ async def send_message(
             sender_id=sender.id,
             sender_role=sender.role,
             client_msg_id=client_msg_id,
-            type="text",
+            type=type_,
             text=text,
+            attachment_id=attachment_id,
             created_at=now,
         )
-        .on_conflict_do_nothing(index_elements=[Message.sender_id, Message.client_msg_id])
+        # 不指定约束：client_msg_id 重复、附件已被引用都不插入，下面区分。
+        .on_conflict_do_nothing()
         .returning(Message.id)
     )
     new_id = await session.scalar(stmt)
@@ -225,7 +246,10 @@ async def send_message(
             select(Message).where(
                 Message.sender_id == sender.id, Message.client_msg_id == client_msg_id
             )
-        ) or _missing("消息")
+        )
+        if existing is None:
+            await session.rollback()
+            raise ApiError(409, "attachment_in_use", "这个附件已经发送过了")
         if existing.conversation_id != conv.id:
             raise ApiError(409, "client_msg_id_conflict", "消息编号重复，请重新发送")
         return existing, False

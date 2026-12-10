@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import 'ble/simulated_ble_central.dart';
 import 'services/auth_service.dart';
+import 'services/chat_files.dart';
 import 'services/chat_service.dart';
 import 'services/device_service.dart';
 import 'services/system_settings.dart';
@@ -23,6 +24,7 @@ class BtRemoteApp extends StatelessWidget {
     required this.createAuthService,
     required this.createChatService,
     required this.createSystemSettings,
+    required this.createChatFiles,
     this.simulator,
   });
 
@@ -35,6 +37,9 @@ class BtRemoteApp extends StatelessWidget {
   /// 聊天 Service 依赖登录状态（登录后连后端，退出后清空），所以拿到 [AuthService]。
   final ChatService Function(AuthService auth) createChatService;
   final SystemSettings Function() createSystemSettings;
+
+  /// 聊天里选图片 / 文件、打开文件（U-05）。
+  final ChatFiles Function() createChatFiles;
 
   @override
   Widget build(BuildContext context) {
@@ -53,6 +58,7 @@ class BtRemoteApp extends StatelessWidget {
           dispose: (_, s) => s.dispose(),
         ),
         Provider<SystemSettings>(create: (_) => createSystemSettings()),
+        Provider<ChatFiles>(create: (_) => createChatFiles()),
         Provider<SimulatedBleCentral?>.value(value: simulator),
         ChangeNotifierProvider<DeviceViewModel>(
           create: (c) => DeviceViewModel(c.read<DeviceService>()),

@@ -12,7 +12,9 @@ RUN pip install .
 COPY alembic.ini ./
 COPY alembic ./alembic
 
-RUN useradd --create-home appuser
+RUN useradd --create-home appuser \
+    && mkdir -p /srv/data/uploads \
+    && chown -R appuser /srv/data
 USER appuser
 
 EXPOSE 8000

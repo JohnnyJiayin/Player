@@ -6,7 +6,7 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 from app.models.account import User
-from app.models.chat import Message
+from app.models.chat import Attachment, Message
 from app.services.accounts import mask_phone
 from app.services.chat import ConversationSummary
 from app.services.tokens import IssuedTokens
@@ -70,15 +70,40 @@ class ConversationOut(BaseModel):
     last_message_at: datetime | None
 
 
+class AttachmentOut(BaseModel):
+    """图片 / 文件。内容用 GET /attachments/{id} 下载（要带访问令牌）。"""
+
+    id: str
+    kind: str  # image / file
+    filename: str
+    content_type: str
+    size: int
+    width: int | None
+    height: int | None
+
+    @classmethod
+    def of(cls, a: Attachment) -> "AttachmentOut":
+        return cls(
+            id=str(a.id),
+            kind=a.kind,
+            filename=a.filename,
+            content_type=a.content_type,
+            size=a.size,
+            width=a.width,
+            height=a.height,
+        )
+
+
 class MessageOut(BaseModel):
     id: str  # bigserial 用字符串传，避免 JS 精度问题
     conversation_id: str
     sender_id: str
     sender_role: str
     client_msg_id: str
-    type: str
-    text: str
+    type: str  # text / image / file
+    text: str  # image、file 消息为空字符串
     created_at: datetime
+    attachment: AttachmentOut | None = None
 
     @classmethod
     def of(cls, m: Message) -> "MessageOut":
@@ -91,6 +116,7 @@ class MessageOut(BaseModel):
             type=m.type,
             text=m.text,
             created_at=m.created_at,
+            attachment=AttachmentOut.of(m.attachment) if m.attachment else None,
         )
 
 
@@ -125,8 +151,11 @@ class MessagePage(BaseModel):
 
 
 class SendMessageIn(BaseModel):
+    """文字消息传 text；图片 / 文件消息传先上传拿到的 attachment_id，text 不用传。"""
+
     client_msg_id: uuid.UUID
-    text: str = Field(max_length=10_000)
+    text: str = Field(default="", max_length=10_000)
+    attachment_id: uuid.UUID | None = None
 
 
 class ReadIn(BaseModel):

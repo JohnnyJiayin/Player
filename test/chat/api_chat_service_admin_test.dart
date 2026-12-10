@@ -76,6 +76,34 @@ void main() {
     expect(connector.uris, hasLength(1));
   });
 
+  adminTest('U-05 用户发来图片 / 文件：列表摘要显示 [图片] / [文件] 文件名', (tester) async {
+    await start(tester);
+    Map<String, dynamic> withAttachment(String kind, String filename) =>
+        backend.addMessage('c1', fromUser: true, attachment: {
+          'id': 'att-$kind',
+          'kind': kind,
+          'filename': filename,
+          'content_type': 'application/octet-stream',
+          'size': 10,
+          'width': null,
+          'height': null,
+        });
+
+    connector.last.push({'type': 'message.created', 'message': withAttachment('image', 'a.jpg')});
+    await settle(tester);
+    expect(service.conversations.first.id, 'c1');
+    expect(service.conversations.first.lastMessageText, '[图片]');
+
+    connector.last.push({'type': 'message.created', 'message': withAttachment('file', '日志.zip')});
+    await settle(tester);
+    expect(service.conversations.first.lastMessageText, '[文件] 日志.zip');
+
+    // 重新拉列表（last_message 里带附件）也一样。
+    await service.refreshConversations();
+    await settle(tester);
+    expect(service.conversations.first.lastMessageText, '[文件] 日志.zip');
+  });
+
   adminTest('M-02 打开会话：显示历史消息，管理员发的算我方；可以回复', (tester) async {
     await start(tester);
 

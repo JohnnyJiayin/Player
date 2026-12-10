@@ -14,6 +14,7 @@ import 'services/ble_device_service.dart';
 import 'services/device_name_store.dart';
 import 'services/mock_auth_service.dart';
 import 'services/mock_chat_service.dart';
+import 'services/plugin_chat_files.dart';
 import 'services/shared_prefs_device_history_store.dart';
 import 'theme/app_theme.dart';
 
@@ -69,6 +70,7 @@ void main() {
       createChatService: (auth) =>
           api == null ? MockChatService(auth: auth) : ApiChatService(api, auth),
       createSystemSettings: AppSettingsSystemSettings.new,
+      createChatFiles: PluginChatFiles.new,
     ),
   );
 }

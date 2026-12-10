@@ -7,6 +7,7 @@
 
 import asyncio
 import os
+import tempfile
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -25,6 +26,8 @@ os.environ["ENV"] = "test"
 os.environ["SMS_PROVIDER"] = "console"
 os.environ.setdefault("JWT_SECRET", "test-secret-0123456789abcdef0123456789")
 os.environ.setdefault("APPLE_BUNDLE_ID", "com.example.test")
+# 聊天附件写到临时目录，不碰开发用的 data/uploads。
+os.environ["STORAGE_DIR"] = tempfile.mkdtemp(prefix="player-test-uploads-")
 
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402

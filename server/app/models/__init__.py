@@ -2,6 +2,6 @@
 
 from app.models.account import RefreshToken, SmsCode, User
 from app.models.base import Base
-from app.models.chat import Conversation, Message
+from app.models.chat import Attachment, Conversation, Message
 
-__all__ = ["Base", "Conversation", "Message", "RefreshToken", "SmsCode", "User"]
+__all__ = ["Attachment", "Base", "Conversation", "Message", "RefreshToken", "SmsCode", "User"]

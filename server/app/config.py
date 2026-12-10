@@ -18,6 +18,11 @@ class Settings(BaseSettings):
     sms_provider: Literal["console", "aliyun"] = "console"
     apple_bundle_id: str = "com.example.btRemote"
 
+    # 聊天里的图片和文件（U-05）存在这个目录下；Docker 里是一个卷，见 docker-compose.yml。
+    storage_dir: str = "data/uploads"
+    # 单个文件的大小上限（字节）。
+    attachment_max_bytes: int = 20 * 1024 * 1024
+
     # SMS_PROVIDER=aliyun 时必填（阿里云短信服务，#67）。AccessKey 用只有短信发送权限的 RAM 子账号。
     aliyun_access_key_id: str = ""
     aliyun_access_key_secret: str = ""

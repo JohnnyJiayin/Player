@@ -4,12 +4,13 @@ publish_to: 'none'
 version: 1.0.0+1
 
 environment:
-  # Flutter 3.35+（需要 AppBarThemeData / InputDecorationThemeData）
-  sdk: ^3.9.0
+  # Flutter 3.38+（file_picker 13 的要求；AppBarThemeData 等要 3.35+）
+  sdk: ^3.10.0
 
 dependencies:
   app_settings: ^9.1.0
   crypto: ^3.0.8
+  file_picker: ^13.5.0
   flutter:
     sdk: flutter
   # SDK 自带的本地化包，用于中文的系统文案（复制/粘贴菜单等），不是第三方库。
@@ -18,6 +19,9 @@ dependencies:
     sdk: flutter
   flutter_secure_storage: ^11.2.0
   http: ^1.6.0
+  image_picker: ^1.2.4
+  open_filex: ^5.0.0
+  path_provider: ^2.1.6
   provider: ^6.1.2
   shared_preferences: ^2.5.6
   sign_in_with_apple: ^8.2.0
