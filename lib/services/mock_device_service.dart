@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../models/device.dart';
 import '../models/device_state.dart';
+import '../models/eq_settings.dart';
 import '../models/gain.dart';
 import '../models/nearby_device.dart';
 import '../models/work_mode.dart';
@@ -14,7 +15,7 @@ import 'device_service.dart';
 /// 默认内置 2 台在线设备、1 台离线设备；[devices] 可以指定设备列表（例如空列表，演示“没有设备”）。
 /// 每次 set 调用延迟 [responseDelay]（默认 100ms）后通过 Stream 推送新状态，模拟设备回传。
 ///
-/// 和协议 v0.4 一致：增益 L / M / H（旋钮）和 LO 模式（LO 开关）是两个字段，各改各的；
+/// 和协议一致（默认的设备都支持 EQ，初始全部 0 dB）：增益 L / M / H（旋钮）和 LO 模式（LO 开关）是两个字段，各改各的；
 /// 增益和音量互相独立，切换不改变音量；工作模式 USB / 蓝牙；设备只报是否低电量；
 /// 设备没有序列号，用系统设备标识区分。
 ///
@@ -66,11 +67,11 @@ class MockDeviceService implements DeviceService {
 
   final Map<String, DeviceState> _states = {
     'C0:49:EF:00:00:01':
-        const DeviceState(gain: Gain.mid, volume: 50, isMuted: false), // 硬件 32
+        const DeviceState(gain: Gain.mid, volume: 50, isMuted: false, eq: EqSettings.flat), // 硬件 32
     'C0:49:EF:00:00:02':
-        const DeviceState(gain: Gain.high, volume: 65, isMuted: false), // 硬件 41
+        const DeviceState(gain: Gain.high, volume: 65, isMuted: false, eq: EqSettings.flat), // 硬件 41
     'C0:49:EF:00:00:03':
-        const DeviceState(gain: Gain.low, volume: 30, isMuted: true), // 硬件 19
+        const DeviceState(gain: Gain.low, volume: 30, isMuted: true, eq: EqSettings.flat), // 硬件 19
   };
 
   /// 每台“设备”实际的硬件音量 0–64。
@@ -115,6 +116,14 @@ class MockDeviceService implements DeviceService {
 
   @override
   Stream<BluetoothStatus> get bluetoothStatusStream => const Stream.empty();
+
+  final _notFormsController = StreamController<String>.broadcast();
+
+  @override
+  Stream<String> get notFormsDevices => _notFormsController.stream;
+
+  /// 模拟自动连上的设备不是 Forms、已断开。
+  void simulateNotForms(String deviceId) => _notFormsController.add(deviceId);
 
   /// Mock 的设备列表是固定的，没有可找的。
   @override
@@ -226,6 +235,11 @@ class MockDeviceService implements DeviceService {
   Future<void> setWorkMode(WorkMode mode) =>
       _updateState((s) => s.copyWith(workMode: mode));
 
+  /// EQ 和其他控制互相独立：只改这一个频点。
+  @override
+  Future<void> setEq(EqPoint point) =>
+      _updateState((s) => s.copyWith(eq: () => (s.eq ?? EqSettings.flat).withPoint(point)));
+
   /// 模拟设备上切换工作模式（设备发 NOTIFY_STATE）。
   void switchWorkModeOnDevice(WorkMode mode) =>
       _changeOnDevice((s) => s.copyWith(workMode: mode));
@@ -267,6 +281,7 @@ class MockDeviceService implements DeviceService {
     _devicesController.close();
     _currentController.close();
     _stateController.close();
+    _notFormsController.close();
   }
 
   /// 启动时：列表里没有的历史设备补成离线设备，套上本地名称；当前设备在线就记一次“最近使用”。

@@ -6,7 +6,7 @@ import '../theme/app_theme.dart';
 import '../viewmodels/device_view_model.dart';
 import 'add_device_page.dart';
 import '../widgets/connect_device_guide.dart';
-import '../widgets/firmware_notice.dart';
+import '../widgets/device_problem_notice.dart';
 import '../widgets/status_dot.dart';
 
 /// 从主页左上角打开的设备列表弹层。打开时顺便重新找一遍设备（D-01）。

@@ -12,10 +12,8 @@ import 'package:bt_remote/services/device_history_store.dart';
 import 'package:bt_remote/services/mock_auth_service.dart';
 import 'package:bt_remote/services/mock_chat_service.dart';
 import 'package:bt_remote/viewmodels/device_view_model.dart';
-import 'package:bt_remote/views/firmware_update_guide_page.dart';
-import 'package:bt_remote/views/login_page.dart';
 import 'package:bt_remote/widgets/connect_device_guide.dart';
-import 'package:bt_remote/widgets/firmware_notice.dart';
+import 'package:bt_remote/widgets/device_problem_notice.dart';
 import 'package:bt_remote/widgets/gain_knob.dart';
 import 'package:bt_remote/widgets/mute_switch.dart';
 import 'package:bt_remote/widgets/radio_dial_volume.dart';
@@ -209,28 +207,20 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
   });
 
-  testWidgets('D-08：旧固件的设备显示“需要升级固件”，有 USB 升级教程和联系客服入口', (tester) async {
+  testWidgets('旧固件（不应答）：检验不通过，断开，提示请连接 Forms；不显示设备，也不提示升级固件', (tester) async {
     central.add(SimulatedPeripheral(id: a, dsp: SimulatedDsp(legacyFirmware: true)));
     await launch(tester);
-    await tester.pump(const Duration(seconds: 3)); // GET_DEVICE_INFO 等 2 秒没应答
+    // GET_DEVICE_INFO 等 2 秒没应答，断开后提示
+    for (var i = 0; i < 40 && find.text(DeviceViewModel.notFormsMessage).evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
 
-    expect(find.byType(DeviceProblemNotice), findsOneWidget);
-    expect(find.text('需要升级固件'), findsNWidgets(2), reason: '设备卡片上的状态 + 提示标题');
+    expect(find.text(DeviceViewModel.notFormsMessage), findsOneWidget);
+    expect(find.byType(NoDeviceEmptyState), findsOneWidget, reason: '和没找到设备一样');
+    expect(find.byType(DeviceProblemNotice), findsNothing);
+    expect(find.textContaining('升级固件'), findsNothing);
+    expect(find.text('USB 升级教程'), findsNothing);
     expect(find.byType(GainKnob), findsNothing);
-    expect(find.byType(MuteSwitch), findsNothing);
-
-    await tester.tap(find.text('USB 升级教程'));
-    await tester.pumpAndSettle();
-    expect(find.byType(FirmwareUpdateGuidePage), findsOneWidget);
-    expect(find.textContaining('USB 数据线'), findsWidgets);
-    await tester.tap(find.byType(BackButton));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('联系客服'));
-    await tester.pumpAndSettle();
-    expect(find.byType(LoginPage), findsOneWidget, reason: '没登录时先进登录页（L-01）');
-    await tester.tap(find.byType(BackButton));
-    await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 3));
   });
 

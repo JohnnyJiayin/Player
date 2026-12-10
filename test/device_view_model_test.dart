@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:bt_remote/models/device.dart';
 import 'package:bt_remote/models/device_state.dart';
+import 'package:bt_remote/models/eq_settings.dart';
 import 'package:bt_remote/models/gain.dart';
 import 'package:bt_remote/models/nearby_device.dart';
 import 'package:bt_remote/models/work_mode.dart';
@@ -18,6 +19,7 @@ class _RecordingDeviceService implements DeviceService {
   final gainCalls = <Gain>[];
   final loModeCalls = <bool>[];
   final workModeCalls = <WorkMode>[];
+  final eqCalls = <EqPoint>[];
   final _state = StreamController<DeviceState>.broadcast();
   final _devices = StreamController<List<Device>>.broadcast();
   final _current = StreamController<Device?>.broadcast();
@@ -62,6 +64,9 @@ class _RecordingDeviceService implements DeviceService {
   Stream<BluetoothStatus> get bluetoothStatusStream => const Stream.empty();
 
   @override
+  Stream<String> get notFormsDevices => const Stream.empty();
+
+  @override
   Future<void> refresh() async {}
 
   @override
@@ -93,6 +98,9 @@ class _RecordingDeviceService implements DeviceService {
 
   @override
   Future<void> setWorkMode(WorkMode mode) async => workModeCalls.add(mode);
+
+  @override
+  Future<void> setEq(EqPoint point) async => eqCalls.add(point);
 
   @override
   void dispose() {

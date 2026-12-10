@@ -5,7 +5,9 @@ import 'package:bt_remote/services/mock_auth_service.dart';
 import 'package:bt_remote/services/mock_chat_service.dart';
 import 'package:bt_remote/services/mock_device_service.dart';
 import 'package:bt_remote/services/system_settings.dart';
+import 'package:bt_remote/viewmodels/device_view_model.dart';
 import 'package:bt_remote/views/add_device_page.dart';
+import 'package:bt_remote/views/home_page.dart';
 import 'package:bt_remote/widgets/connect_device_guide.dart';
 import 'package:bt_remote/widgets/device_card.dart';
 import 'package:bt_remote/widgets/gain_knob.dart';
@@ -25,6 +27,18 @@ class FakeSystemSettings implements SystemSettings {
 
   @override
   Future<void> openAppSettings() async => appSettingsOpened++;
+
+  /// 打开过的网页。
+  final openedUrls = <Uri>[];
+
+  /// openUrl 是否成功（模拟手机上打不开浏览器）。
+  bool canOpenUrl = true;
+
+  @override
+  Future<bool> openUrl(Uri url) async {
+    openedUrls.add(url);
+    return canOpenUrl;
+  }
 }
 
 Widget _app(MockDeviceService devices, FakeSystemSettings settings) => BtRemoteApp(
@@ -84,6 +98,35 @@ void main() {
     expect(find.byType(ConnectDeviceBanner), findsNWidgets(2)); // 主页一条，弹层一条
   });
 
+  testWidgets('自动连上的设备不是 Forms、已断开：主页提示请连接 Forms', (tester) async {
+    final service = MockDeviceService();
+    await tester.pumpWidget(_app(service, FakeSystemSettings()));
+    await tester.pump();
+    service.simulateNotForms('X');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text(DeviceViewModel.notFormsMessage), findsOneWidget);
+  });
+
+  testWidgets('点主页标题 Audirect 打开官网', (tester) async {
+    final settings = FakeSystemSettings();
+    await tester.pumpWidget(_app(MockDeviceService(), settings));
+    await tester.pump();
+    await tester.tap(find.text('Audirect'));
+    await tester.pump();
+    expect(settings.openedUrls, [Uri.parse('https://www.audirect.cc')]);
+    expect(find.text(HomePage.websiteFailedMessage), findsNothing);
+  });
+
+  testWidgets('打不开官网时提示', (tester) async {
+    final settings = FakeSystemSettings()..canOpenUrl = false;
+    await tester.pumpWidget(_app(MockDeviceService(), settings));
+    await tester.pump();
+    await tester.tap(find.text('Audirect'));
+    await tester.pump();
+    expect(find.text(HomePage.websiteFailedMessage), findsOneWidget);
+  });
+
   testWidgets('有在线设备时不显示提示', (tester) async {
     await tester.pumpWidget(_app(MockDeviceService(), FakeSystemSettings()));
     await tester.pump();
@@ -118,7 +161,7 @@ void main() {
     // 选了不是播放器的：提示，留在本页。
     await tester.tap(find.text('Mi Band 7'));
     await tester.pump(const Duration(milliseconds: 150));
-    expect(find.text('这台设备不是 FORMS 播放器'), findsOneWidget);
+    expect(find.text('这台设备不是 Forms 播放器，请连接 Forms'), findsOneWidget);
     expect(find.byType(AddDevicePage), findsOneWidget);
 
     await tester.tap(find.text('FORMS'));

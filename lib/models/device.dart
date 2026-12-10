@@ -1,10 +1,10 @@
 import 'package:flutter/foundation.dart';
 
 /// 设备连上了但不能控制的原因。
+///
+/// 固件不支持 App 控制（不应答、协议版本不支持）的设备不算在这里：握手失败直接断开，不提示升级固件
+///（2026-12-10 硬件方）。
 enum DeviceProblem {
-  /// 固件不支持 App 控制（不应答，或协议版本不支持）：要用 USB 升级固件（PRD D-08）。
-  firmwareUpdateRequired,
-
   /// 设备的协议版本比 App 新：要更新 App（协议第 8 节）。
   appUpdateRequired,
 }

@@ -1,5 +1,6 @@
 import '../models/device.dart';
 import '../models/device_state.dart';
+import '../models/eq_settings.dart';
 import '../models/gain.dart';
 import '../models/nearby_device.dart';
 import '../models/work_mode.dart';
@@ -92,6 +93,11 @@ abstract class DeviceService {
 
   Stream<BluetoothStatus> get bluetoothStatusStream;
 
+  /// 自动连接的设备不是 Forms（型号不对、没有透传服务，或 GET_DEVICE_INFO 检验不通过），已经断开：
+  /// 发出设备标识，界面提示“请连接 Forms”。同一台设备在成功连上之前只发一次。
+  /// “添加设备”页手动选的设备不走这里，由 [addDevice] 抛 [DeviceNotSupportedException]。
+  Stream<String> get notFormsDevices;
+
   /// 重新找一遍设备（D-01）：App 启动、回到前台、打开设备列表时调用。
   /// 后台扫描附近的设备并自动连接（#74）。已经在找时直接等那一次结束。
   Future<void> refresh();
@@ -113,13 +119,14 @@ abstract class DeviceService {
   /// 以后按设备标识自动重连（不要求名称是 FORMS）。已经在线的设备直接切换过去。
   ///
   /// 不是我们的播放器时抛 [DeviceNotSupportedException]；连不上时抛 [DeviceConnectException]。
-  /// 固件太旧的设备照样加入（显示“需要升级固件”），不抛异常。
+  /// 握手检验不通过（GET_DEVICE_INFO 没应答、状态码不对等）也算不是我们的播放器，抛 [DeviceNotSupportedException]。
+  /// 协议版本比 App 新的设备照样加入（显示“需要更新 App”），不抛异常。
   Future<void> addDevice(String deviceId);
 
   /// 转动增益旋钮到 L / M / H（PRD C-02，协议 SET_GAIN）。不改变 LO 模式和音量。
   /// 旋钮只在增益模式（G）下能转，LO 模式下由界面拦住。
   ///
-  /// 几个 set 方法共同的约定：当前设备离线（或需要升级固件）时抛 [DeviceOfflineException]；
+  /// 几个 set 方法共同的约定：当前设备离线（或需要更新 App）时抛 [DeviceOfflineException]；
   /// 设备没有执行成功时抛 [DeviceCommandException]（C-06）。
   Future<void> setGain(Gain gain);
 
@@ -134,6 +141,10 @@ abstract class DeviceService {
 
   /// 切换工作模式 USB / 蓝牙（协议 SET_WORK_MODE，PRD C-08）。不改变其他状态。
   Future<void> setWorkMode(WorkMode mode);
+
+  /// 设置 EQ 的一个频点（协议 SET_EQ，5.9）。不改变其他状态。
+  /// 设备不支持 EQ（[DeviceState.eq] 为 null）时由界面拦住，不调用。
+  Future<void> setEq(EqPoint point);
 
   /// 设置设备的本地名称（PRD D-10），只保存在本机；离线设备也可以改。
   /// [localName] 为 null 或空白时清除本地名称，恢复显示蓝牙名称。

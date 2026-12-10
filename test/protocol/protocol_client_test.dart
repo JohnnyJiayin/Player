@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:bt_remote/models/eq_settings.dart';
 import 'package:bt_remote/models/gain.dart';
 import 'package:bt_remote/models/work_mode.dart';
 import 'package:bt_remote/protocol/frame.dart';
@@ -62,23 +63,22 @@ void main() {
       bt.dispose();
     });
 
-    test('旧固件（不回应答）→ 需要升级固件', () async {
+    test('旧固件（不回应答）→ 检验不通过（调用方断开蓝牙、提示请连接 Forms），不提示升级固件', () async {
       final legacy = SimulatedDsp(legacyFirmware: true);
       final c = connect(legacy);
       final r = await c.handshake();
-      expect(r, isA<HandshakeNeedsFirmwareUpdate>());
-      expect((r as HandshakeNeedsFirmwareUpdate).reason,
-          FirmwareUpdateReason.noResponse);
+      expect(r, isA<HandshakeCheckFailed>());
+      expect((r as HandshakeCheckFailed).cause, isA<ProtocolTimeoutException>());
       await c.close();
       legacy.dispose();
     });
 
-    test('设备只支持别的协议版本（回状态码 05）→ 需要升级固件', () async {
+    test('设备只支持别的协议版本（回状态码 05）→ 检验不通过，不提示升级固件', () async {
       final other = SimulatedDsp(protocolVersion: 0x02);
       final c = connect(other);
-      final r = await c.handshake();
-      expect((r as HandshakeNeedsFirmwareUpdate).reason,
-          FirmwareUpdateReason.protocolUnsupported);
+      final r = await c.handshake() as HandshakeCheckFailed;
+      expect(r.cause, isA<ProtocolStatusException>()
+          .having((e) => e.status, 'status', ProtocolStatus.unsupportedVersion));
       await c.close();
       other.dispose();
     });
@@ -234,7 +234,7 @@ void main() {
       d.dispose();
     });
 
-    test('连续发多条不等应答，按序号各自对上（7.2）', () async {
+    test('同时调用多条：排队一条一条发，各自拿到自己的应答', () async {
       final results = await Future.wait<Object>([
         client.setVolume(10),
         client.setLoMode(true),
@@ -315,7 +315,7 @@ void main() {
       await d.write(Frame(seq: 7, cmd: 0x20).encode());
       final r = await reply;
       expect(r.cmd, 0xA0);
-      expect(r.seq, 7);
+      expect(r.seq, 0, reason: '现在的固件应答序号填 00');
       expect(r.payload, [ProtocolStatus.unsupportedCommand.code]);
       d.dispose();
     });
@@ -397,6 +397,9 @@ void main() {
       c.notifications.listen(got.add);
       t.push(Frame(seq: 0, cmd: Cmd.notifyState, payload: [0x01, 0x20, 0x00])); // v0.3 的 3 字节
       t.push(Frame(seq: 0, cmd: Cmd.notifyState, payload: [0x01, 0x20, 0x00, 0x01])); // 草拟的 4 字节
+      // 带 EQ 的 8 字节草案
+      t.push(Frame(
+          seq: 0, cmd: Cmd.notifyState, payload: [0x01, 0x20, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x00]));
       t.push(Frame(seq: 0, cmd: Cmd.notifyState, payload: [0x03, 0x20, 0x00, 0x00, 0x00, 0x00]));
       t.push(Frame(seq: 0, cmd: Cmd.notifyState, payload: [0x01, 0x20, 0x00, 0x00, 0x00, 0x07]));
       t.push(Frame(seq: 0, cmd: Cmd.notifyState, payload: [0x01, 0x20, 0x00, 0x01, 0x01, 0x01]));
@@ -447,7 +450,7 @@ void main() {
       await c.close();
     });
 
-    test('两条应答和一条上报粘在一次通知里：各自分发', () async {
+    test('一条应答和一条上报粘在一次通知里：各自分发', () async {
       final t = _ManualTransport();
       final c = ProtocolClient(t, timeout: shortTimeout);
       final notified = c.notifications.first;
@@ -455,15 +458,16 @@ void main() {
       final mute = c.setMute(true);
       await Future<void>.delayed(Duration.zero);
       t.pushBytes([
-        ...t.replyBytes(t.sent[0], [0, 20]),
         ...Frame(
                 seq: Protocol.notifySeq,
                 cmd: Cmd.notifyState,
                 payload: [0x02, 0x0A, 0x00, 0x00, 0x01, 0x00])
             .encode(),
-        ...t.replyBytes(t.sent[1], [0, 1]),
+        ...t.replyBytes(t.sent[0], [0, 20], seq: 0),
       ]);
       expect(await volume, 20);
+      await Future<void>.delayed(Duration.zero);
+      t.reply(t.sent[1], [0, 1], seq: 0);
       expect(await mute, isTrue);
       expect(
           ((await notified) as StateChanged).status,
@@ -536,6 +540,164 @@ void main() {
               isLineOut: true,
               workMode: WorkMode.bluetooth));
       await again.close();
+    });
+  });
+
+  group('应答序号填 00（2026-12-10：芯片带不回序号），App 一次只等一条', () {
+    late _ManualTransport t;
+    late ProtocolClient c;
+
+    setUp(() {
+      t = _ManualTransport();
+      c = ProtocolClient(t, timeout: shortTimeout);
+    });
+
+    tearDown(() => c.close());
+
+    test('模拟设备默认和现在的固件一样：应答序号 00；握手、设置、查询都正常', () async {
+      final zero = SimulatedDsp();
+      final replies = <Frame>[];
+      zero.incoming.map(Frame.decode).listen(replies.add);
+      final c2 = connect(zero);
+      expect(await c2.handshake(), isA<HandshakeOk>());
+      expect(await c2.setVolume(20), 20);
+      expect(await c2.setLoMode(true), isTrue);
+      expect(replies.map((f) => f.seq).toSet(), {0});
+      expect(zero.received.map((f) => f.seq), [1, 2, 3, 4], reason: 'App 发的序号照常递增');
+      await c2.close();
+      zero.dispose();
+    });
+
+    test('以后固件能带回序号（echoSeq）也照常工作', () async {
+      final echo = SimulatedDsp(echoSeq: true);
+      final c2 = connect(echo);
+      expect(await c2.handshake(), isA<HandshakeOk>());
+      expect(await c2.setMute(true), isTrue);
+      await c2.close();
+      echo.dispose();
+    });
+
+    test('上一条收到应答之前，下一条不发', () async {
+      final volume = c.setVolume(20);
+      final mute = c.setMute(true);
+      final state = c.getState();
+      await pumpEventQueue();
+      expect(t.sent.map((f) => f.cmd), [Cmd.setVolume]);
+
+      t.reply(t.sent[0], [0, 20], seq: 0);
+      expect(await volume, 20);
+      await pumpEventQueue();
+      expect(t.sent.map((f) => f.cmd), [Cmd.setVolume, Cmd.setMute]);
+
+      t.reply(t.sent[1], [0, 1], seq: 0);
+      expect(await mute, isTrue);
+      await pumpEventQueue();
+      t.reply(t.sent[2], [0, 1, 20, 1, 0, 0, 0], seq: 0);
+      expect((await state).volume, 20);
+    });
+
+    test('上一条超时后才发下一条', () async {
+      final first = c.setVolume(20);
+      final second = c.setMute(true);
+      await expectLater(first, throwsA(isA<ProtocolTimeoutException>()));
+      await pumpEventQueue();
+      expect(t.sent.map((f) => f.cmd), [Cmd.setVolume, Cmd.setMute]);
+      t.reply(t.sent[1], [0, 1], seq: 0);
+      expect(await second, isTrue);
+    });
+
+    test('拖音量：排队的同类请求只发最新的，被替换的调用拿到最新的结果', () async {
+      final v10 = c.setVolume(10);
+      final v11 = c.setVolume(11);
+      final v12 = c.setVolume(12);
+      await pumpEventQueue();
+      t.reply(t.sent[0], [0, 10], seq: 0);
+      expect(await v10, 10);
+      await pumpEventQueue();
+      expect(t.sent.map((f) => f.payload.single), [10, 12], reason: '11 没发');
+      t.reply(t.sent[1], [0, 12], seq: 0);
+      expect(await v11, 12);
+      expect(await v12, 12);
+    });
+
+    test('替换时新的排到队尾，不会跑到中间那条前面', () async {
+      final lo = c.setLoMode(true); // 发出去，在等应答
+      final gain = c.setGain(Gain.high); // 排队
+      final loOn = c.setLoMode(true); // 排队
+      final loOff = c.setLoMode(false); // 替换 loOn，排在 SET_GAIN 后面
+      await pumpEventQueue();
+      t.reply(t.sent[0], [0, 1], seq: 0);
+      await lo;
+      await pumpEventQueue();
+      t.reply(t.sent[1], [0, 2], seq: 0);
+      await gain;
+      await pumpEventQueue();
+      t.reply(t.sent[2], [0, 0], seq: 0);
+      expect(await loOn, isFalse);
+      expect(await loOff, isFalse);
+      expect(t.sent.map((f) => (f.cmd, f.payload.single)), [
+        (Cmd.setLoMode, 1),
+        (Cmd.setGain, 2),
+        (Cmd.setLoMode, 0),
+      ]);
+    });
+
+    test('SET_EQ 不同频点不合并，同一频点合并', () async {
+      final first = c.setEq(const EqPoint(0, 1));
+      final band1 = c.setEq(const EqPoint(1, 2));
+      final band2a = c.setEq(const EqPoint(2, 3));
+      final band2b = c.setEq(const EqPoint(2, 4));
+      final replies = [
+        [0, 0, 0x0D],
+        [0, 1, 0x0E],
+        [0, 2, 0x10],
+      ];
+      for (var i = 0; i < replies.length; i++) {
+        await pumpEventQueue();
+        t.reply(t.sent[i], replies[i], seq: 0);
+      }
+      expect(await first, const EqPoint(0, 1));
+      expect(await band1, const EqPoint(1, 2));
+      expect(await band2a, const EqPoint(2, 4));
+      expect(await band2b, const EqPoint(2, 4));
+      expect(t.sent.map((f) => f.payload.first), [0, 1, 2]);
+    });
+
+    test('ERROR 帧序号 00：配给正在等的那条，立即按 03 重发一次', () async {
+      final pending = c.setVolume(30);
+      await pumpEventQueue();
+      t.reply(t.sent[0], [ProtocolStatus.checksumError.code], seq: 0, cmd: Cmd.error);
+      await pumpEventQueue();
+      expect(t.sent, hasLength(2));
+      t.reply(t.sent[1], [0, 30], seq: 0);
+      expect(await pending, 30);
+    });
+
+    test('应答码对不上（别的指令迟到的应答）：丢掉，继续等', () async {
+      final state = c.getState();
+      await pumpEventQueue();
+      t.reply(t.sent[0], [0, 9], seq: 0, cmd: Cmd.responseOf(Cmd.setVolume));
+      t.reply(t.sent[0], [0, 1, 20, 1, 0, 0, 0], seq: 0);
+      expect((await state).volume, 20);
+    });
+
+    test('带回的序号和请求不一样：丢掉', () async {
+      final first = c.setVolume(10);
+      await pumpEventQueue();
+      t.reply(t.sent[0], [0, 10], seq: 0x42);
+      await expectLater(first, throwsA(isA<ProtocolTimeoutException>()));
+    });
+
+    test('关闭时：正在等的和排队的请求都以 ProtocolClosedException 结束', () async {
+      final a = c.setVolume(1);
+      final b = c.setMute(true);
+      await pumpEventQueue();
+      final both = Future.wait([
+        expectLater(a, throwsA(isA<ProtocolClosedException>())),
+        expectLater(b, throwsA(isA<ProtocolClosedException>())),
+      ]);
+      await c.close();
+      await both;
     });
   });
 
@@ -628,13 +790,14 @@ class _ManualTransport implements ProtocolTransport {
   @override
   Future<void> write(Uint8List bytes) async => sent.add(Frame.decode(bytes));
 
-  void reply(Frame request, List<int> payload) =>
-      _controller.add(replyBytes(request, payload));
+  /// 回 [request] 的应答。[seq] 不传时带回请求的序号；传 0 模拟现在的固件。
+  void reply(Frame request, List<int> payload, {int? seq, int? cmd}) =>
+      _controller.add(replyBytes(request, payload, seq: seq, cmd: cmd));
 
   /// [request] 的应答帧的字节，不发出去（给拆包、粘包用例自己切）。
-  Uint8List replyBytes(Frame request, List<int> payload) => Frame(
-        seq: request.seq,
-        cmd: Cmd.responseOf(request.cmd),
+  Uint8List replyBytes(Frame request, List<int> payload, {int? seq, int? cmd}) => Frame(
+        seq: seq ?? request.seq,
+        cmd: cmd ?? Cmd.responseOf(request.cmd),
         payload: payload,
       ).encode();
 

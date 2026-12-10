@@ -7,6 +7,7 @@ import '../ble/ble_protocol_transport.dart';
 import '../ble/ble_uuids.dart';
 import '../models/device.dart';
 import '../models/device_state.dart';
+import '../models/eq_settings.dart';
 import '../models/gain.dart';
 import '../models/nearby_device.dart';
 import '../models/work_mode.dart';
@@ -28,7 +29,11 @@ import 'device_service.dart';
 ///    扫描报的是附近所有 BLE 设备，这里只连名称是 FORMS 的，以及以前添加过的（按设备标识认，名称不限）
 /// 3. 找到的设备逐台连接并握手：GET_DEVICE_INFO 确认型号，再 GET_STATE 读状态（C-01）
 ///    - 型号不对、没有透传服务：不是我方设备，不显示，这次运行期间不再尝试（N-06）
-///    - GET_DEVICE_INFO 没应答 / 协议版本不支持：显示为“需要升级固件”（D-08）。设备没有固件版本号，不按版本判断
+///    - GET_DEVICE_INFO 没应答、协议版本不支持、应答不对：检验不通过，当作不是 Forms，断开蓝牙，
+///      提示“请连接 Forms”（[notFormsDevices]，每台只提示一次），下一轮再试；不提示升级固件（2026-12-10 硬件方）
+///    - 型号不对、没有透传服务：同样提示“请连接 Forms”，这次运行期间不再尝试
+///    - GET_STATE 失败：断开，下一轮再试，不提示
+///    - 协议版本比 App 新：显示为“需要更新 App”
 ///
 /// **添加设备**：[scanNearby] 列出附近所有 BLE 设备，用户选一台后 [addDevice] 连接并握手。
 /// 名称不是 FORMS 的设备（比如模块的 BLE 广播名和传统蓝牙名不一样）也能这样加进来，之后自动重连。
@@ -120,6 +125,10 @@ class BleDeviceService implements DeviceService {
   /// 确认不是我方设备的（型号不对、没有透传服务）。
   final Set<String> _notOurs = {};
 
+  /// 已经提示过“请连接 Forms”的设备；成功连上后移除，之后再不通过会再提示。
+  final Set<String> _notFormsPrompted = {};
+  final _notFormsController = StreamController<String>.broadcast();
+
   BluetoothStatus _bluetooth = BluetoothStatus.ready;
   bool _adapterOn = false;
   bool _active = true;
@@ -169,6 +178,9 @@ class BleDeviceService implements DeviceService {
 
   @override
   Stream<BluetoothStatus> get bluetoothStatusStream => _bluetoothController.stream;
+
+  @override
+  Stream<String> get notFormsDevices => _notFormsController.stream;
 
   /// 设备信息（协议版本、型号、工作模式）；没握手成功过的设备为 null。给 U-06 用（最近使用的设备型号）。
   DeviceInfo? deviceInfoOf(String deviceId) => _entries[deviceId]?.info;
@@ -290,15 +302,23 @@ class BleDeviceService implements DeviceService {
 
   /// 连接并握手（协议第 8 节第 1–4 步）。失败的设备留到下一轮再试。
   /// 同一台设备同时只握手一次：已经在握手时返回那一次的结果。
-  Future<_Attach> _attach(BleDevice found) {
+  ///
+  /// 自动连接（[byUser] 为 false）时不是 Forms 的设备通过 [notFormsDevices] 提示一次；
+  /// “添加设备”页选的由 [addDevice] 抛异常，那边自己提示。
+  Future<_Attach> _attach(BleDevice found, {bool byUser = false}) {
     final running = _attaching[found.id];
     if (running != null) return running;
-    final attach = _doAttach(found);
+    final attach = _doAttach(found, byUser: byUser);
     _attaching[found.id] = attach;
     return attach.whenComplete(() => _attaching.remove(found.id));
   }
 
-  Future<_Attach> _doAttach(BleDevice found) async {
+  /// 不是 Forms（型号不对、没有透传服务、检验不通过）：自动连接时马上提示一次，不等断开完成。
+  void _reportNotForms(String id, {required bool byUser}) {
+    if (!byUser && !_disposed && _notFormsPrompted.add(id)) _notFormsController.add(id);
+  }
+
+  Future<_Attach> _doAttach(BleDevice found, {required bool byUser}) async {
     BleProtocolTransport? transport;
     ProtocolClient? client;
     var keep = false;
@@ -322,31 +342,33 @@ class BleDeviceService implements DeviceService {
         case HandshakeOk(:final info, :final status):
           _goOnline(found, transport, client: client, info: info, status: status);
           keep = true;
-        case HandshakeNeedsFirmwareUpdate():
-          // 不能控制的设备用不上协议客户端，只留着连接，好知道它什么时候断开。
-          unawaited(client.close());
-          client = null;
-          _goOnline(found, transport, problem: DeviceProblem.firmwareUpdateRequired);
-          keep = true;
+        case HandshakeCheckFailed(:final cause):
+          // 检验不通过：当作不是 Forms，断开（finally 里关闭），下一轮再试。
+          debugPrint('握手 ${found.id} 检验不通过：$cause');
+          _reportNotForms(found.id, byUser: byUser);
+          return _Attach.rejected;
         case HandshakeNeedsAppUpdate(:final info):
+          // 不能控制的设备用不上协议客户端，只留着连接，好知道它什么时候断开。
           unawaited(client.close());
           client = null;
           _goOnline(found, transport, info: info, problem: DeviceProblem.appUpdateRequired);
           keep = true;
         case HandshakeNotOurDevice():
           _notOurs.add(found.id);
+          _reportNotForms(found.id, byUser: byUser);
           return _Attach.notOurs;
       }
       return _Attach.online;
     } on BleServiceNotFoundException {
       _notOurs.add(found.id);
+      _reportNotForms(found.id, byUser: byUser);
       return _Attach.notOurs;
     } on BlePermissionException {
       _setBluetooth(BluetoothStatus.unauthorized);
     } on BleException catch (e) {
       debugPrint('连接 ${found.id} 失败：$e');
     } on ProtocolException catch (e) {
-      // 握手中途断开、GET_STATE 超时等：下一轮再试。
+      // GET_STATE 失败或握手中途断开：断开，下一轮再试。
       debugPrint('握手 ${found.id} 失败：$e');
     } catch (e, st) {
       debugPrint('连接 ${found.id} 时出错：$e\n$st');
@@ -368,6 +390,7 @@ class BleDeviceService implements DeviceService {
     DeviceProblem? problem,
   }) {
     final id = found.id;
+    _notFormsPrompted.remove(id); // 连上了：以后再检验不通过会再提示
     final previous = _entries[id];
     final entry = previous ?? _Entry(Device(id: id, name: found.name, isOnline: false));
     _entries[id] = entry;
@@ -385,7 +408,13 @@ class BleDeviceService implements DeviceService {
       ..client = client
       ..info = info ?? entry.info
       ..confirmed = entry.confirmed || problem == null;
-    if (status != null) entry.state = _toUiState(status, previous: entry.state);
+    if (status != null) {
+      entry.state = _toUiState(status, previous: entry.state);
+    } else if (client != null && noAck) {
+      // 免应答模式读不到状态，EQ 先按出厂状态显示，好让联调时能发 SET_EQ。
+      entry.state = (entry.state ?? const DeviceState.initial())
+          .copyWith(eq: () => entry.state?.eq ?? EqSettings.flat);
+    }
     entry.notifySub = client?.notifications.listen((n) => _onNotification(id, n));
 
     _currentId ??= id;
@@ -474,10 +503,11 @@ class BleDeviceService implements DeviceService {
       // 用户自己选的：以前认定不是我方设备的也再试一次。
       _notOurs.remove(deviceId);
       final name = _nearby[deviceId]?.name ?? existing?.device.name ?? '';
-      switch (await _attach(BleDevice(id: deviceId, name: name))) {
+      switch (await _attach(BleDevice(id: deviceId, name: name), byUser: true)) {
         case _Attach.online:
           break;
         case _Attach.notOurs:
+        case _Attach.rejected:
           throw DeviceNotSupportedException(deviceId);
         case _Attach.failed:
           throw DeviceConnectException('连接或握手 $deviceId 失败');
@@ -521,7 +551,7 @@ class BleDeviceService implements DeviceService {
     if (entry.confirmed) {
       entry.device = entry.device.copyWith(isOnline: false, problem: () => null);
     } else {
-      // 没确认过的设备（只见过“需要升级固件”）不留在列表里。
+      // 没确认过的设备（只见过“需要更新 App”）不留在列表里。
       _entries.remove(id);
       if (_currentId == id) _currentId = _entries.isEmpty ? null : _entries.keys.first;
     }
@@ -637,6 +667,12 @@ class BleDeviceService implements DeviceService {
         (state, actual) => state.copyWith(workMode: actual),
       );
 
+  @override
+  Future<void> setEq(EqPoint point) => _command<EqPoint>(
+        (client) => client.setEq(point),
+        (state, actual) => state.copyWith(eq: () => (state.eq ?? EqSettings.flat).withPoint(actual)),
+      );
+
   /// 给当前设备发一条设置指令。改的是发起调用时的那台设备，不受等待期间切换设备的影响。
   Future<void> _command<T>(
     Future<T> Function(ProtocolClient client) send,
@@ -700,6 +736,8 @@ class BleDeviceService implements DeviceService {
         isMuted: status.isMuted,
         workMode: status.workMode,
         isLowBattery: status.isLowBattery,
+        // GET_STATE / NOTIFY_STATE 不带 EQ（EQ 是纯 App 调节）：沿用 App 记住的曲线。
+        eq: previous?.eq ?? EqSettings.flat,
       );
 
   DeviceState _stateOf(String id) => _entries[id]?.state ?? const DeviceState.initial();
@@ -790,11 +828,14 @@ class BleDeviceService implements DeviceService {
     _currentController.close();
     _stateController.close();
     _bluetoothController.close();
+    _notFormsController.close();
   }
 }
 
-/// 一次连接、握手的结果。“需要升级固件”也算 [online]：设备在线，只是不能控制。
-enum _Attach { online, notOurs, failed }
+/// 一次连接、握手的结果。“需要更新 App”也算 [online]：设备在线，只是不能控制。
+/// [notOurs]：型号不对、没有透传服务，这次运行期间不再试；[rejected]：GET_DEVICE_INFO 检验不通过，下一轮再试。
+/// 两种都当作不是 Forms，已断开。
+enum _Attach { online, notOurs, rejected, failed }
 
 class _Entry {
   _Entry(this.device);

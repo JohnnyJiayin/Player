@@ -1,4 +1,6 @@
-/// 《播放器遥控 BLE 控制协议 v0.4（草案）》里的常量。
+/// 《播放器遥控 BLE 控制协议 v0.1（草案）》（硬件方 2026-12-10 版）里的常量。
+/// 相对上一版：帧尾加了 `AA 55`；加了 SET_EQ（5.9）；应答序号填 00。GET_STATE / NOTIFY_STATE 仍是 6 字节，不带 EQ。
+/// 和硬件方的对照、待确认的地方见 `docs/protocol-eq.md`。
 ///
 /// 改协议时先改文档，再改这里；两边的编号（第 N 节）保持一致。
 abstract final class Protocol {
@@ -13,10 +15,14 @@ abstract final class Protocol {
   /// 单帧最长 20 字节 = 默认 MTU 23 − 3 字节 ATT 头（第 2 节）。
   static const maxFrameLength = 20;
 
-  /// 帧头 2 + 版本 1 + 序号 1 + 指令码 1 + 长度 1 + CRC 1。
-  static const frameOverhead = 7;
+  /// 帧尾 `AA 55`（第 3 节，2026-12-10 新加）。不参与 CRC。
+  static const tail0 = 0xAA;
+  static const tail1 = 0x55;
 
-  /// 数据部分最长 13 字节。
+  /// 帧头 2 + 版本 1 + 序号 1 + 指令码 1 + 长度 1 + CRC 1 + 帧尾 2。
+  static const frameOverhead = 9;
+
+  /// 数据部分最长 11 字节。
   static const maxPayloadLength = maxFrameLength - frameOverhead;
 
   /// 应答指令码 = 请求指令码 + 0x80（第 4 节）。
@@ -56,6 +62,7 @@ abstract final class Protocol {
 abstract final class Cmd {
   static const getDeviceInfo = 0x01;
   static const getState = 0x03;
+
   static const setGain = 0x10;
   static const setVolume = 0x11;
   static const setMute = 0x12;
@@ -65,6 +72,9 @@ abstract final class Cmd {
 
   /// SET_LO_MODE（5.8）：切换增益模式 / LO 模式。请求 1 字节 lo_mode，应答 status + lo_mode。
   static const setLoMode = 0x14;
+
+  /// SET_EQ（5.9）：设置一个频点的增益。请求 2 字节（频点、增益），应答 status + 频点 + 增益。
+  static const setEq = 0x15;
 
   static const notifyState = 0x40;
 
@@ -83,6 +93,7 @@ abstract final class Cmd {
         setMute => 'SET_MUTE',
         setWorkMode => 'SET_WORK_MODE',
         setLoMode => 'SET_LO_MODE',
+        setEq => 'SET_EQ',
         notifyState => 'NOTIFY_STATE',
         error => 'ERROR',
         _ when cmd & Protocol.responseFlag != 0 =>

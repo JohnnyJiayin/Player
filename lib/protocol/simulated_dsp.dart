@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:typed_data';
 
+import '../models/eq_settings.dart';
 import '../models/gain.dart';
 import '../models/work_mode.dart';
 import 'frame.dart';
@@ -9,7 +10,7 @@ import 'messages.dart';
 import 'protocol_constants.dart';
 import 'protocol_transport.dart';
 
-/// 按协议 v0.4 行为模拟的设备端（蓝牙模块透传 + DSP），用来在新固件样机到之前开发和测试 App。
+/// 按协议（硬件方 2026-12-10 版）行为模拟的设备端（蓝牙模块透传 + DSP），用来在新固件样机到之前开发和测试 App。
 ///
 /// 它就是一条 [ProtocolTransport]：App 写进来的字节按 DSP 的方式切帧、执行、应答。
 /// 按硬件方 2026-12-04、12-06 的答复：
@@ -20,6 +21,11 @@ import 'protocol_transport.dart';
 /// - 工作模式 USB / 蓝牙（SET_WORK_MODE），切换不影响其他字段。
 /// - 只报是否低电量，没有电量百分比；低电量状态变化时上报 NOTIFY_STATE（[setLowBattery]）。
 /// - 没有序列号（Q7），也没有固件版本号：GET_DEVICE_INFO 回协议版本、型号和当前工作模式（5.1）。
+/// - EQ（5.9）：SET_EQ 每次设一个频点；设备记住 10 个频点的增益（[eq]）。
+///   EQ 是纯 App 调节（2026-12-10）：设备上没有能改 EQ 的东西，GET_STATE / NOTIFY_STATE 不带 EQ。
+///   不支持 EQ 的固件用 `unsupportedCommands: {Cmd.setEq}` 模拟。
+/// - 应答的序号填 00（2026-12-10：芯片是多核架构，带不回请求的序号），和上报一样；
+///   `echoSeq: true` 模拟以后能带回序号的固件。
 /// - 断电保存设置：[disconnect] 之后 [reconnect]，读到的还是原来的状态。
 ///
 /// 另有一组测试钩子：模拟按键上报、指定状态码、丢应答（超时）、传输出错、断开和重连。
@@ -36,7 +42,10 @@ class SimulatedDsp implements ProtocolTransport {
     this.legacyFirmware = false,
     Set<int> unsupportedCommands = const {},
     this.responseDelay = const Duration(milliseconds: 10),
+    EqSettings eq = EqSettings.flat,
+    this.echoSeq = false,
   })  : _status = initial,
+        _eq = eq,
         reportedProtocolVersion = reportedProtocolVersion ?? protocolVersion,
         _unsupported = {...unsupportedCommands};
 
@@ -49,14 +58,25 @@ class SimulatedDsp implements ProtocolTransport {
   /// 设成更大的值可以模拟“固件比 App 新，但仍兼容旧版本的帧”（第 8 节：提示更新 App）。
   final int reportedProtocolVersion;
 
-  /// 旧固件：不认识协议，什么都不回（第 8 节：GET_DEVICE_INFO 超时 → 需要升级固件）。
+  /// 旧固件：不认识协议，什么都不回（GET_DEVICE_INFO 超时 → App 断开，稍后重试）。
   final bool legacyFirmware;
   final Duration responseDelay;
+
+  /// 应答带回请求的序号（协议原来的规定）。默认 false：和现在的固件一样，应答序号填 00。
+  final bool echoSeq;
+
+  int _replySeq(int requestSeq) => echoSeq ? requestSeq : Protocol.notifySeq;
 
   final Set<int> _unsupported;
 
   /// 设备的全部状态。
   DeviceStatus _status;
+
+  /// 设备上 10 个频点的增益。
+  EqSettings _eq;
+
+  /// 最近一次设置的频点和增益：SET_EQ 失败时应答里带它（5.9，具体填什么待硬件确认）。
+  EqPoint _lastEq = const EqPoint(0, 0);
 
   final _decoder = FrameDecoder();
   StreamController<Uint8List> _incoming = StreamController<Uint8List>.broadcast();
@@ -75,6 +95,8 @@ class SimulatedDsp implements ProtocolTransport {
 
   DeviceStatus get status => _status;
 
+  EqSettings get eq => _eq;
+
   bool get isConnected => _connected;
 
   /// 当前这次连接的数据。[reconnect] 之后是一条新的流，要重新订阅。
@@ -87,7 +109,7 @@ class SimulatedDsp implements ProtocolTransport {
     final data = Uint8List.fromList(bytes);
     if (_corruptNextRequest) {
       _corruptNextRequest = false;
-      data[data.length - 1] ^= 0xFF;
+      data[data.length - 3] ^= 0xFF; // CRC（后面是 2 字节帧尾）
     }
     for (final event in _decoder.add(data)) {
       switch (event) {
@@ -98,7 +120,7 @@ class SimulatedDsp implements ProtocolTransport {
           corruptedCount++;
           if (!legacyFirmware) {
             _later(() => _send(Frame(
-                seq: seq,
+                seq: _replySeq(seq),
                 cmd: Cmd.error,
                 payload: [ProtocolStatus.checksumError.code])));
           }
@@ -198,7 +220,7 @@ class SimulatedDsp implements ProtocolTransport {
 
   void _handle(Frame req) {
     Frame reply(List<int> payload) =>
-        Frame(seq: req.seq, cmd: Cmd.responseOf(req.cmd), payload: payload);
+        Frame(seq: _replySeq(req.seq), cmd: Cmd.responseOf(req.cmd), payload: payload);
 
     if (req.version != protocolVersion) {
       _send(reply([ProtocolStatus.unsupportedVersion.code]));
@@ -211,7 +233,7 @@ class SimulatedDsp implements ProtocolTransport {
     if (_injected.isNotEmpty) {
       final s = _injected.removeFirst();
       if (s == ProtocolStatus.checksumError) {
-        _send(Frame(seq: req.seq, cmd: Cmd.error, payload: [s.code]));
+        _send(Frame(seq: _replySeq(req.seq), cmd: Cmd.error, payload: [s.code]));
       } else {
         // 状态码不是 00 时，后面仍然填设备当前的真实值（第 5 节）。
         _send(reply([s.code, ..._currentValues(req.cmd)]));
@@ -256,6 +278,17 @@ class SimulatedDsp implements ProtocolTransport {
         }
         // 只切 LO 模式，gain 保留原来的档位（5.8）。
         _status = _status.copyWith(isLineOut: LoModeCodec.decode(p[0]));
+      case Cmd.setEq:
+        final EqPoint point;
+        try {
+          point = EqCodec.decodePoint(p);
+        } on FormatException {
+          _send(reply([outOfRange, ..._currentValues(req.cmd)]));
+          return;
+        }
+        // 只改这一个频点，不影响其他字段（5.9）。
+        _eq = _eq.withPoint(point);
+        _lastEq = point;
     }
     _send(reply([ProtocolStatus.success.code, ..._currentValues(req.cmd)]));
   }
@@ -268,6 +301,7 @@ class SimulatedDsp implements ProtocolTransport {
         Cmd.setMute,
         Cmd.setWorkMode,
         Cmd.setLoMode,
+        Cmd.setEq,
       }.contains(cmd);
 
   /// 应答里状态码后面的字段（第 5 节）。
@@ -279,19 +313,20 @@ class SimulatedDsp implements ProtocolTransport {
         Cmd.setMute => [_status.isMuted ? 1 : 0],
         Cmd.setWorkMode => [WorkModeCodec.encode(_status.workMode)],
         Cmd.setLoMode => [LoModeCodec.encode(_status.isLineOut)],
+        Cmd.setEq => EqCodec.encodePoint(_lastEq),
         _ => const [],
       };
 
   void _send(Frame frame) {
     if (!_connected || _incoming.isClosed) return;
-    if (frame.seq != Protocol.notifySeq && _repliesToDrop > 0) {
+    if (!Cmd.isNotify(frame.cmd) && _repliesToDrop > 0) { // 只丢应答，不丢上报
       _repliesToDrop--;
       return;
     }
     final bytes = frame.encode();
     if (_corruptNextReply) {
       _corruptNextReply = false;
-      bytes[bytes.length - 1] ^= 0xFF;
+      bytes[bytes.length - 3] ^= 0xFF; // CRC（后面是 2 字节帧尾）
     }
     _incoming.add(bytes);
   }

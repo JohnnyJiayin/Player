@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import '../models/eq_settings.dart';
 import '../models/gain.dart';
 import '../models/work_mode.dart';
 import 'frame.dart';
@@ -46,7 +47,7 @@ class ProtocolStatusException extends ProtocolException {
   final int statusCode;
 
   /// SET_GAIN → [Gain]，SET_VOLUME → int，SET_MUTE → bool，SET_WORK_MODE → [WorkMode]，
-  /// SET_LO_MODE → bool（true = LO 模式），GET_STATE → [DeviceStatus]。
+  /// SET_LO_MODE → bool（true = LO 模式），SET_EQ → [EqPoint]，GET_STATE → [DeviceStatus]。
   final Object? current;
 
   @override
@@ -80,15 +81,12 @@ class HandshakeOk extends HandshakeResult {
   final DeviceStatus status;
 }
 
-/// 设备需要升级固件（PRD D-08）：GET_DEVICE_INFO 无应答（旧固件），或回了“协议版本不支持”。
-/// 设备没有固件版本号，不按版本判断。
-class HandshakeNeedsFirmwareUpdate extends HandshakeResult {
-  const HandshakeNeedsFirmwareUpdate(this.reason);
-
-  final FirmwareUpdateReason reason;
+/// GET_DEVICE_INFO 检验不通过：没应答、回了错误状态码（如 05 协议版本不支持）或应答格式不对。
+/// 按硬件方的约定当作不是我方设备：调用方断开蓝牙，提示连接 Forms（2026-12-10）。不提示升级固件。
+class HandshakeCheckFailed extends HandshakeResult {
+  const HandshakeCheckFailed(this.cause);
+  final ProtocolException cause;
 }
-
-enum FirmwareUpdateReason { noResponse, protocolUnsupported }
 
 /// 设备的协议版本比 App 新：提示用户更新 App。
 class HandshakeNeedsAppUpdate extends HandshakeResult {
@@ -104,7 +102,16 @@ class HandshakeNotOurDevice extends HandshakeResult {
 
 // ---------------------------------------------------------------- 客户端
 
-/// App 端的协议实现：编帧、分配序号、按序号匹配应答、超时与重发、分发主动上报。
+/// App 端的协议实现：编帧、分配序号、匹配应答、超时与重发、分发主动上报。
+///
+/// **一次只等一条应答**（2026-12-10 和硬件方约定）：设备芯片是多核架构，应答带不回请求的序号，
+/// 应答和上报的序号都填 00。所以 App 等上一条请求收到应答（或超时）后才发下一条，
+/// 任何时候最多一条请求在等应答，收到应答码对得上的帧就是它的：
+/// - 应答序号是 00：配给正在等的那条请求；
+/// - 应答序号不是 00（以后固件能带回序号时）：还要和请求的序号一样，不一样的丢掉。
+///
+/// 排队还没发出去的同类请求只保留最新的一条（同一指令；SET_EQ 是同一频点），
+/// 被替换的调用拿到最新那条的结果。拖音量时不会排起长队，界面不会越拖越慢。
 ///
 /// 一个 [ProtocolClient] 对应一台已连接设备的一条透传通道。断开后丢弃，重连后新建一个。
 class ProtocolClient {
@@ -127,7 +134,7 @@ class ProtocolClient {
 
   /// 免应答模式（临时）：现在的样机固件收到指令不回应答，联调时用它确认指令能送到硬件。
   ///
-  /// 打开后设置指令（SET_GAIN / SET_VOLUME / SET_MUTE / SET_WORK_MODE / SET_LO_MODE）只发不等应答，
+  /// 打开后设置指令（SET_GAIN / SET_VOLUME / SET_MUTE / SET_WORK_MODE / SET_LO_MODE / SET_EQ）只发不等应答，
   /// 直接当作按请求的值执行成功；查询指令（GET_*）照常等应答。主动上报照常处理。
   /// 固件加上应答后不再需要；默认关闭，正式版走正常的应答流程。
   final bool noAck;
@@ -135,7 +142,13 @@ class ProtocolClient {
   late final StreamSubscription<Uint8List> _subscription;
   final _decoder = FrameDecoder();
   final _notifications = StreamController<DeviceNotification>.broadcast();
-  final Map<int, _Pending> _pending = {};
+
+  /// 排队等着发的请求，按先后顺序。
+  final List<_Job> _queue = [];
+
+  /// 正在等应答的那条请求（最多一条）。
+  _Pending? _inFlight;
+  bool _pumping = false;
   int _nextSeq = 1;
   bool _closed = false;
 
@@ -146,22 +159,20 @@ class ProtocolClient {
 
   // ---------------------------------------------------------- 第 8 节：建立控制
 
-  /// 按第 8 节的顺序识别设备：GET_DEVICE_INFO → GET_STATE。
+  /// 按第 8 节的顺序识别设备：GET_DEVICE_INFO → GET_STATE（EQ 在 GET_STATE 里一起带回）。
   ///
   /// 设备没有序列号（Q7），本地设备列表用系统设备标识，不在这里读。
-  /// GET_STATE 失败时照常抛异常，由调用方决定重试还是标为离线。
+  ///
+  /// GET_DEVICE_INFO 检验不通过（没应答、错误状态码、格式不对）→ [HandshakeCheckFailed]。
+  /// GET_STATE 失败、握手中途断开照常抛 [ProtocolException]，由调用方断开、稍后重试。
   Future<HandshakeResult> handshake() async {
     final DeviceInfo info;
     try {
       info = await getDeviceInfo();
-    } on ProtocolTimeoutException {
-      return const HandshakeNeedsFirmwareUpdate(FirmwareUpdateReason.noResponse);
-    } on ProtocolStatusException catch (e) {
-      if (e.status == ProtocolStatus.unsupportedVersion) {
-        return const HandshakeNeedsFirmwareUpdate(
-            FirmwareUpdateReason.protocolUnsupported);
-      }
+    } on ProtocolClosedException {
       rethrow;
+    } on ProtocolException catch (e) {
+      return HandshakeCheckFailed(e);
     }
 
     if (info.model == null) return HandshakeNotOurDevice(info);
@@ -207,14 +218,29 @@ class ProtocolClient {
   Future<bool> setLoMode(bool lineOut) =>
       _set(Cmd.setLoMode, [LoModeCodec.encode(lineOut)], LoModeCodec.decodeData, lineOut);
 
+  /// SET_EQ（5.9）：设置一个频点的增益，返回设备设置后的实际值。
+  ///
+  /// 硬件方 2026-12-10：除了下发的 SET_EQ，回复里都不带 EQ。所以应答只有状态码时，
+  /// 成功就按请求的值算；应答里带了频点和增益（文档 5.9 的写法）就以应答为准。
+  ///
+  /// 拖动 EQ 滑块时每 100ms 最多一次（第 7.2 节），由调用方节流。
+  Future<EqPoint> setEq(EqPoint point) => _set(
+        Cmd.setEq,
+        EqCodec.encodePoint(point),
+        (data) => data.isEmpty ? point : EqCodec.decodePoint(data),
+        point,
+      );
+
   /// 关闭客户端：未完成的请求以 [ProtocolClosedException] 结束。不会关闭底层通道。
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
-    for (final p in _pending.values) {
-      p.fail(const ProtocolClosedException());
+    _inFlight?.fail(const ProtocolClosedException());
+    _inFlight = null;
+    for (final job in _queue) {
+      job.completer.completeError(const ProtocolClosedException());
     }
-    _pending.clear();
+    _queue.clear();
     await _subscription.cancel();
     await _notifications.close();
   }
@@ -265,9 +291,41 @@ class ProtocolClient {
 
   /// 发一条请求，返回对应的应答帧（应答码或 ERROR 帧都算）。
   ///
+  /// 请求先排队，等前面的请求都结束后再发（见类注释）。队里已经有一条同类请求还没发出时，
+  /// 用这条替换它：旧的从队里拿掉，新的排到队尾，旧调用拿到新请求的结果。
+  Future<Frame> _request(int cmd, List<int> payload) {
+    _ensureOpen();
+    final job = _Job(cmd, payload);
+    final i = _queue.indexWhere((j) => j.sameKind(job));
+    if (i >= 0) _queue.removeAt(i).completer.complete(job.completer.future);
+    _queue.add(job);
+    _pump();
+    return job.completer.future;
+  }
+
+  /// 按顺序一条一条发队里的请求。
+  Future<void> _pump() async {
+    if (_pumping) return;
+    _pumping = true;
+    try {
+      while (_queue.isNotEmpty && !_closed) {
+        final job = _queue.removeAt(0);
+        try {
+          job.completer.complete(await _exchange(job.cmd, job.payload));
+        } catch (e, st) {
+          job.completer.completeError(e, st);
+        }
+      }
+    } finally {
+      _pumping = false;
+    }
+  }
+
+  /// 发一条请求并等它的应答。
+  ///
   /// 第 7.1 节的自动重发：状态码 03（校验错误）立即重发一次，04（设备忙）200ms 后重发一次。
   /// 重发沿用原序号（第 7.2 节）。
-  Future<Frame> _request(int cmd, List<int> payload) async {
+  Future<Frame> _exchange(int cmd, List<int> payload) async {
     _ensureOpen();
     final seq = _allocateSeq();
     var checksumRetried = false;
@@ -291,29 +349,26 @@ class ProtocolClient {
 
   Future<Frame> _sendOnce(int seq, int cmd, List<int> payload) async {
     _ensureOpen();
-    final pending = _Pending(cmd);
-    _pending[seq] = pending;
+    final pending = _Pending(seq, cmd);
+    _inFlight = pending;
     pending.timer = Timer(timeout, () {
-      if (identical(_pending[seq], pending)) _pending.remove(seq);
+      if (identical(_inFlight, pending)) _inFlight = null;
       pending.fail(ProtocolTimeoutException(cmd));
     });
     try {
       await _transport.write(Frame(seq: seq, cmd: cmd, payload: payload).encode());
     } catch (e) {
-      if (identical(_pending[seq], pending)) _pending.remove(seq);
+      if (identical(_inFlight, pending)) _inFlight = null;
       pending.fail(e);
     }
     return pending.completer.future;
   }
 
-  /// 序号 01–FF 循环，跳过 00（留给主动上报）和仍在等待应答的序号。
+  /// 序号 01–FF 循环，跳过 00（留给主动上报）。设备不看序号，只用来对日志和兼容以后能带回序号的固件。
   int _allocateSeq() {
-    for (var i = 0; i < 0xFF; i++) {
-      final seq = _nextSeq;
-      _nextSeq = seq == 0xFF ? 1 : seq + 1;
-      if (!_pending.containsKey(seq)) return seq;
-    }
-    throw StateError('同时等待应答的请求超过 255 条');
+    final seq = _nextSeq;
+    _nextSeq = seq == 0xFF ? 1 : seq + 1;
+    return seq;
   }
 
   void _onData(Uint8List bytes) {
@@ -335,12 +390,15 @@ class ProtocolClient {
       return;
     }
 
-    final pending = _pending[frame.seq];
-    if (pending == null) return; // 已超时或重复的应答
+    // 应答：配给正在等的那条请求。没有在等的（已超时、重复的应答）就丢掉。
+    final pending = _inFlight;
+    if (pending == null) return;
+    // 设备带不回序号，应答填 00；带回了序号的，要和请求的一样。
+    if (frame.seq != Protocol.notifySeq && frame.seq != pending.seq) return;
     final matches = frame.cmd == Cmd.responseOf(pending.cmd) ||
         frame.cmd == Cmd.error;
     if (!matches) return;
-    _pending.remove(frame.seq);
+    _inFlight = null;
     pending.complete(frame);
   }
 
@@ -349,9 +407,26 @@ class ProtocolClient {
   }
 }
 
-class _Pending {
-  _Pending(this.cmd);
+/// 排队等着发的一条请求。
+class _Job {
+  _Job(this.cmd, this.payload);
 
+  final int cmd;
+  final List<int> payload;
+  final completer = Completer<Frame>();
+
+  /// 同类请求：同一指令；SET_EQ 还要是同一频点（不同频点是不同的设置）。
+  bool sameKind(_Job other) =>
+      cmd == other.cmd &&
+      (cmd != Cmd.setEq || (payload.isNotEmpty && other.payload.isNotEmpty &&
+          payload.first == other.payload.first));
+}
+
+/// 已经发出、正在等应答的请求。
+class _Pending {
+  _Pending(this.seq, this.cmd);
+
+  final int seq;
   final int cmd;
   final completer = Completer<Frame>();
   Timer? timer;

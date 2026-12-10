@@ -3,6 +3,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 
 import 'ble/simulated_ble_central.dart';
+import 'feature_flags.dart';
 import 'services/auth_service.dart';
 import 'services/chat_files.dart';
 import 'services/chat_service.dart';
@@ -26,7 +27,11 @@ class BtRemoteApp extends StatelessWidget {
     required this.createSystemSettings,
     required this.createChatFiles,
     this.simulator,
+    this.showEq = FeatureFlags.eq,
   });
+
+  /// 主页显示 EQ 页。默认隐藏（硬件还没做好），见 [FeatureFlags.eq]。
+  final bool showEq;
 
   /// 用模拟设备运行时（`DEVICE=sim`）传进来，主页长按标题可以打开模拟器面板。
   final SimulatedBleCentral? simulator;
@@ -75,7 +80,7 @@ class BtRemoteApp extends StatelessWidget {
       ],
       child: _DeviceLifecycle(
         child: MaterialApp(
-          title: '播放器遥控',
+          title: 'Audirect',
           debugShowCheckedModeBanner: false,
           // 固定深色，不跟随系统。
           theme: AppTheme.dark,
@@ -84,7 +89,7 @@ class BtRemoteApp extends StatelessWidget {
           locale: const Locale('zh', 'CN'),
           supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
-          home: const HomePage(),
+          home: HomePage(showEq: showEq),
         ),
       ),
     );
