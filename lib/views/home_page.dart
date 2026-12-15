@@ -7,6 +7,8 @@ import 'package:provider/provider.dart';
 import '../ble/simulated_ble_central.dart';
 import '../feature_flags.dart';
 import '../models/gain.dart';
+import '../protocol/ble_log.dart';
+import '../services/device_service.dart';
 import '../services/system_settings.dart';
 import '../theme/app_theme.dart';
 import '../viewmodels/auth_view_model.dart';
@@ -23,16 +25,20 @@ import '../widgets/mute_switch.dart';
 import '../widgets/offline_guard.dart';
 import '../widgets/volume_panel.dart';
 import '../widgets/work_mode_switch.dart';
+import 'ble_log_page.dart';
 import 'device_list_sheet.dart';
 import 'simulator_panel.dart';
 import 'support_entry.dart';
 
 /// 控制主页。
 class HomePage extends StatelessWidget {
-  const HomePage({super.key, this.showEq = FeatureFlags.eq});
+  const HomePage({super.key, this.showEq = FeatureFlags.eq, this.bleLog});
 
   /// 显示 EQ 页（控制页往上滑）。默认隐藏，见 [FeatureFlags.eq]。
   final bool showEq;
+
+  /// 联调日志（`BLE_LOG=true` 时才有）。有的话标题栏多一个“BLE 日志”按钮。
+  final BleLog? bleLog;
 
   /// 不知道设备有没有 EQ 时 EQ 页的提示。
   static const eqUnsupportedMessage = '当前设备不支持 EQ';
@@ -88,6 +94,22 @@ class HomePage extends StatelessWidget {
           );
         }),
         actions: [
+          if (bleLog case final log?)
+            IconButton(
+              tooltip: 'BLE 日志',
+              icon: const Icon(Icons.receipt_long_rounded),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => BleLogPage(
+                    log: log,
+                    commands: switch (context.read<DeviceService>()) {
+                      final BleDebugCommands c => c,
+                      _ => null,
+                    },
+                  ),
+                ),
+              ),
+            ),
           IconButton(
             tooltip: '联系客服',
             icon: Badge(
@@ -258,7 +280,8 @@ class HomePage extends StatelessWidget {
         child: _Dimmed(
           dimmed: offline,
           child: VolumePanel(
-            value: vm.volume,
+            // 数字和指针一样跟着手指变，松手后以设备回传为准。
+            value: vm.sliderVolume,
             dialValue: vm.sliderVolume,
             isMuted: vm.isMuted,
             isFixed: vm.isVolumeFixed,

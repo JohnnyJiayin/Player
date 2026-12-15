@@ -126,7 +126,7 @@ void main() {
     expect(find.text('MUTE'), findsOneWidget);
   });
 
-  testWidgets('点按滚筒上的刻度：该刻度滚到正中，数字以回传为准', (tester) async {
+  testWidgets('点按滚筒上的刻度：该刻度滚到正中，数字马上变，设备回传后保持', (tester) async {
     await tester.pumpWidget(_app());
 
     final rect = tester.getRect(find.byType(RadioDialVolume));
@@ -134,10 +134,39 @@ void main() {
     final dx = RadioDialVolume.dxForOffset(10, rect.width);
     await tester.tapAt(Offset(rect.left + dx, rect.center.dy));
     await tester.pump();
-    expect(find.text('50'), findsOneWidget, reason: '设备还没回传');
+    expect(find.text('60'), findsOneWidget, reason: '数字跟着点的刻度变，不等设备回传');
 
     await tester.pump(const Duration(milliseconds: 150));
     expect(find.text('60'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('60'), findsOneWidget);
+  });
+
+  testWidgets('拖动滚筒的过程中，数字跟着变', (tester) async {
+    await tester.pumpWidget(_app());
+
+    final finder = find.byType(RadioDialVolume);
+    final ppu = RadioDialVolume.pixelsPerUnit(tester.getRect(finder).width);
+    final gesture = await tester.startGesture(tester.getCenter(finder));
+    for (var i = 0; i < 10; i++) {
+      await gesture.moveBy(Offset(-ppu, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(find.text('50'), findsNothing, reason: '还没松手，数字也要变');
+    final mid = int.parse(tester.widget<Text>(find.descendant(
+        of: find.byKey(const ValueKey('value')), matching: find.byType(Text))).data!);
+    expect(mid, greaterThan(50));
+
+    for (var i = 0; i < 10; i++) {
+      await gesture.moveBy(Offset(-ppu, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final later = int.parse(tester.widget<Text>(find.descendant(
+        of: find.byKey(const ValueKey('value')), matching: find.byType(Text))).data!);
+    expect(later, greaterThan(mid));
+
+    await gesture.up();
+    await tester.pump(const Duration(milliseconds: 150));
     await tester.pump(const Duration(seconds: 1));
   });
 

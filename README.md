@@ -19,6 +19,15 @@ flutter test
 
 `NO_ACK` 只在固件加上应答之前用：名称是 FORMS 的设备连上就能控制，指令只发不等应答，界面按操作的值显示，不读设备的实际状态。不传就是正常的应答流程。
 
+打 Android 包：
+
+```sh
+flutter build apk --release                                              # 正式版：包名 com.example.bt_remote，名字 Audirect
+flutter build apk --release --dart-define=TEST_APP=true --dart-define=NO_ACK=true   # 测试版：包名 com.example.bt_remote.test，名字“Audirect 测试”
+```
+
+`TEST_APP=true` 只换包名和桌面上的名字（在 `android/app/build.gradle.kts` 里读），所以测试版和正式版能同时装在一台手机上，登录状态、设备记录各存各的。两个包都输出到 `build/app/outputs/flutter-apk/app-release.apk`，打完一个先拷走再打另一个。
+
 需要 Flutter 3.38 及以上（file_picker 的要求）。包名默认 `com.example.bt_remote`，可用 `ORG=com.yourco ./tool/setup.sh` 修改。
 
 ## 目录

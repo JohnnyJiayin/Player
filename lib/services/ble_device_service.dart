@@ -11,6 +11,8 @@ import '../models/eq_settings.dart';
 import '../models/gain.dart';
 import '../models/nearby_device.dart';
 import '../models/work_mode.dart';
+import '../protocol/ble_log.dart';
+import '../protocol/frame.dart';
 import '../protocol/messages.dart';
 import '../protocol/protocol_client.dart';
 import '../protocol/protocol_constants.dart';
@@ -46,9 +48,10 @@ import 'device_service.dart';
 ///
 /// **控制（C-02 ~ C-06）**：指令成功后用应答里的值更新状态；2 秒没应答或设备拒绝时
 /// 把设备当前值重新推给界面，再抛 [DeviceCommandException]。设备上的操作和低电量变化（NOTIFY_STATE）随时更新状态。
+/// 例外：切换工作模式（[setWorkMode]）设备会重启，不等应答，以重连后读到的为准。
 /// 增益旋钮 L/M/H 发 SET_GAIN（[setGain]），旋钮下方的 LO 开关发 SET_LO_MODE（[setLoMode]）。
 /// 音量在这里换算：界面 0–100 ↔ 硬件 0–64（`volume_scale.dart`）。
-class BleDeviceService implements DeviceService {
+class BleDeviceService implements DeviceService, BleDebugCommands {
   BleDeviceService({
     required BleCentral central,
     DeviceHistoryStore? history,
@@ -62,7 +65,9 @@ class BleDeviceService implements DeviceService {
     this.commandTimeout = Protocol.responseTimeout,
     this.connectTimeout = const Duration(seconds: 15),
     this.noAck = false,
+    BleLog? log,
   })  : _central = central,
+        _bleLog = log ?? BleLog.shared,
         _history = history ?? InMemoryDeviceHistoryStore(),
         _names = names ?? InMemoryDeviceNameStore(),
         _clock = clock ?? DateTime.now,
@@ -77,6 +82,9 @@ class BleDeviceService implements DeviceService {
   final DeviceNameStore _names;
   final DateTime Function() _clock;
   final BleServiceIds _ids;
+
+  /// 联调日志（`BLE_LOG=true` 时才有）。
+  final BleLog? _bleLog;
 
   /// 我方设备的蓝牙名称（比较时不区分大小写）。
   final String deviceName;
@@ -329,8 +337,10 @@ class BleDeviceService implements DeviceService {
         ids: _ids,
         connectTimeout: connectTimeout,
       );
-      client = ProtocolClient(transport, timeout: commandTimeout, noAck: noAck);
+      _log('已连接 ${_displayName(found)}（${found.id}）');
+      client = ProtocolClient(transport, timeout: commandTimeout, noAck: noAck, log: _bleLog);
       if (noAck) {
+        _log('免应答模式：不握手，直接当作在线');
         if (_disposed || !transport.isConnected) return _Attach.failed;
         _goOnline(found, transport, client: client);
         keep = true;
@@ -340,38 +350,43 @@ class BleDeviceService implements DeviceService {
       if (_disposed || !transport.isConnected) return _Attach.failed;
       switch (result) {
         case HandshakeOk(:final info, :final status):
+          _log('握手成功：$info，状态 $status');
           _goOnline(found, transport, client: client, info: info, status: status);
           keep = true;
         case HandshakeCheckFailed(:final cause):
           // 检验不通过：当作不是 Forms，断开（finally 里关闭），下一轮再试。
-          debugPrint('握手 ${found.id} 检验不通过：$cause');
+          _log('GET_DEVICE_INFO 检验不通过，断开：$cause');
           _reportNotForms(found.id, byUser: byUser);
           return _Attach.rejected;
         case HandshakeNeedsAppUpdate(:final info):
+          _log('协议版本比 App 新，需要升级 App：$info');
           // 不能控制的设备用不上协议客户端，只留着连接，好知道它什么时候断开。
           unawaited(client.close());
           client = null;
           _goOnline(found, transport, info: info, problem: DeviceProblem.appUpdateRequired);
           keep = true;
         case HandshakeNotOurDevice():
+          _log('型号不对，不是 Forms，断开');
           _notOurs.add(found.id);
           _reportNotForms(found.id, byUser: byUser);
           return _Attach.notOurs;
       }
       return _Attach.online;
     } on BleServiceNotFoundException {
+      _log('${found.id} 没有透传服务，不是 Forms，断开');
       _notOurs.add(found.id);
       _reportNotForms(found.id, byUser: byUser);
       return _Attach.notOurs;
     } on BlePermissionException {
       _setBluetooth(BluetoothStatus.unauthorized);
     } on BleException catch (e) {
-      debugPrint('连接 ${found.id} 失败：$e');
+      _log('连接 ${found.id} 失败：$e');
     } on ProtocolException catch (e) {
       // GET_STATE 失败或握手中途断开：断开，下一轮再试。
-      debugPrint('握手 ${found.id} 失败：$e');
+      _log('握手失败，断开：$e');
     } catch (e, st) {
-      debugPrint('连接 ${found.id} 时出错：$e\n$st');
+      _log('连接 ${found.id} 时出错：$e');
+      debugPrint('$st');
     } finally {
       if (!keep) {
         await client?.close();
@@ -425,6 +440,16 @@ class BleDeviceService implements DeviceService {
     }
     // 只有确认是我方设备才记进历史（协议第 8 节第 3 步）。
     if (problem == null) unawaited(_record(id, touch: id == _currentId));
+  }
+
+  /// 记进联调日志；没打开时只打印到控制台。
+  void _log(String message) {
+    final log = _bleLog;
+    if (log != null) {
+      log.add(message);
+    } else {
+      debugPrint(message);
+    }
   }
 
   bool _hasName(BleDevice d) => d.name.trim().toUpperCase() == deviceName.toUpperCase();
@@ -528,6 +553,44 @@ class BleDeviceService implements DeviceService {
     if (entry.confirmed) unawaited(_record(id, touch: true));
   }
 
+  // ---------------------------------------------------------------- 联调：手动查询
+
+  @override
+  Future<void> debugGetDeviceInfo() => _debugQuery('GET_DEVICE_INFO', (client) async {
+        final info = await client.getDeviceInfo();
+        final problems = [
+          if (info.model == null)
+            '型号 ${hex([info.modelCode])} 不是 Forms（应为 ${hex([DeviceModel.forms.code])}）',
+          if (info.protocolVersion > Protocol.version)
+            '协议版本 ${hex([info.protocolVersion])} 比 App 支持的 ${hex([Protocol.version])} 新',
+        ];
+        final detail = '协议版本 ${hex([info.protocolVersion])}，'
+            '型号 ${info.model?.displayName ?? hex([info.modelCode])}，工作模式 ${info.workMode.name}';
+        return problems.isEmpty ? '检验通过：$detail' : '检验不通过：${problems.join('；')}（$detail）';
+      });
+
+  @override
+  Future<void> debugGetState() => _debugQuery('GET_STATE', (client) async {
+        final s = await client.getState();
+        return '检验通过：增益 ${s.gain.label}，音量 ${s.volume}，静音 ${s.isMuted}，'
+            '工作模式 ${s.workMode.name}，LO ${s.isLineOut}，低电量 ${s.isLowBattery}';
+      });
+
+  Future<void> _debugQuery(String name, Future<String> Function(ProtocolClient client) query) async {
+    final client = _currentId == null ? null : _entries[_currentId]?.client;
+    if (client == null || client.isClosed) {
+      _log('$name：没有连上的设备，先连上 Forms');
+      return;
+    }
+    try {
+      _log('$name ${await query(client)}');
+    } on ProtocolException catch (e) {
+      _log('$name 检验不通过：${describeProtocolFailure(e)}');
+    } on BleException catch (e) {
+      _log('$name 发送失败：$e');
+    }
+  }
+
   // ---------------------------------------------------------------- 连接和蓝牙状态
 
   void _onConnectionEvent(BleConnectionEvent event) {
@@ -540,6 +603,7 @@ class BleDeviceService implements DeviceService {
   bool _goOffline(String id) {
     final entry = _entries[id];
     if (entry == null || !entry.device.isOnline) return false;
+    _log('${entry.device.name}（$id）断开');
     unawaited(entry.notifySub?.cancel());
     unawaited(entry.client?.close());
     unawaited(entry.transport?.close());
@@ -620,9 +684,9 @@ class BleDeviceService implements DeviceService {
       final status = await client.getState();
       _applyStatus(id, status);
     } on ProtocolException catch (e) {
-      debugPrint('读取 $id 的状态失败：$e');
+      _log('读取状态失败：$e');
     } on BleException catch (e) {
-      debugPrint('读取 $id 的状态失败：$e');
+      _log('读取状态失败：$e');
     } finally {
       _resyncing.remove(id);
     }
@@ -643,12 +707,15 @@ class BleDeviceService implements DeviceService {
       );
 
   @override
-  Future<void> setVolume(int volume) {
+  Future<void> setVolume(int volume, {bool waitForReply = true}) {
     final ui = volume.clamp(0, uiVolumeMax);
     return _command<int>(
-      (client) => client.setVolume(uiToDevice(ui)),
+      (client) => client.setVolume(uiToDevice(ui), waitForReply: waitForReply),
       // 应答里的硬件音量和下发的一样时，界面保留用户调的值（78 → 49 → 仍是 78）。
-      (state, actual) => state.copyWith(volume: uiForDeviceVolume(actual, currentUi: ui)),
+      // 不等应答的（拖动中途）没有应答可用，不改状态：滑块跟手，以松手那条的应答为准。
+      waitForReply
+          ? (state, actual) => state.copyWith(volume: uiForDeviceVolume(actual, currentUi: ui))
+          : null,
       // 失败时应答里带的是设备当前的真实音量：以它为准。
       onRejected: (state, current) =>
           state.copyWith(volume: uiForDeviceVolume(current, currentUi: state.volume)),
@@ -661,10 +728,13 @@ class BleDeviceService implements DeviceService {
         (state, actual) => state.copyWith(isMuted: actual),
       );
 
+  /// 设备切换工作模式会重启（2026-12-15），所以只发不等应答，界面先不变：
+  /// 设备重启时蓝牙断开 → 显示离线 → 重启完自动重连 → 握手 GET_STATE 读到新的工作模式，界面再变。
+  /// 免应答模式下重连不读 GET_STATE，只能直接按下发的值显示。
   @override
   Future<void> setWorkMode(WorkMode mode) => _command<WorkMode>(
         (client) => client.setWorkMode(mode),
-        (state, actual) => state.copyWith(workMode: actual),
+        noAck ? (state, actual) => state.copyWith(workMode: actual) : null,
       );
 
   @override
@@ -676,7 +746,7 @@ class BleDeviceService implements DeviceService {
   /// 给当前设备发一条设置指令。改的是发起调用时的那台设备，不受等待期间切换设备的影响。
   Future<void> _command<T>(
     Future<T> Function(ProtocolClient client) send,
-    DeviceState Function(DeviceState state, T actual) apply, {
+    DeviceState Function(DeviceState state, T actual)? apply, {
     DeviceState Function(DeviceState state, T current)? onRejected,
   }) async {
     final id = _currentId;
@@ -687,13 +757,14 @@ class BleDeviceService implements DeviceService {
     }
     try {
       final actual = await send(client);
-      _setState(id, apply(_stateOf(id), actual));
+      if (apply != null) _setState(id, apply(_stateOf(id), actual));
     } on ProtocolStatusException catch (e) {
       // 设备拒绝执行：应答里带着设备当前的真实值（协议第 5 节），用它恢复界面。
       final current = e.current;
+      final restore = onRejected ?? apply;
       _setState(
         id,
-        current is T ? (onRejected ?? apply)(_stateOf(id), current) : _stateOf(id),
+        current is T && restore != null ? restore(_stateOf(id), current) : _stateOf(id),
       );
       throw DeviceCommandException('${Cmd.name(e.cmd)} 状态码 ${e.statusCode}');
     } on ProtocolTimeoutException catch (e) {

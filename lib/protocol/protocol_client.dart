@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'ble_log.dart';
 import '../models/eq_settings.dart';
 import '../models/gain.dart';
 import '../models/work_mode.dart';
@@ -66,6 +67,17 @@ class ProtocolClosedException extends ProtocolException {
   const ProtocolClosedException() : super('连接已关闭');
 }
 
+/// 把查询失败的原因说成一句话，写进联调日志。
+String describeProtocolFailure(ProtocolException e) => switch (e) {
+      ProtocolTimeoutException() =>
+        '超时，没收到能认的应答（上面没有“收到”就是设备没回；有“收到”就看上面红色那条原因）',
+      ProtocolStatusException(:final statusCode, :final status) =>
+        '设备回了状态码 ${hex([statusCode])}（${status.name}），应为 00',
+      ProtocolFormatException(:final message, :final frame) =>
+        '应答格式不对：$message（数据 ${hex(frame.payload)}）',
+      ProtocolClosedException() => '连接已断开',
+    };
+
 // ---------------------------------------------------------------- 握手结果
 
 /// 建立控制时的识别结果（第 8 节第 2–4 步）。
@@ -113,6 +125,9 @@ class HandshakeNotOurDevice extends HandshakeResult {
 /// 排队还没发出去的同类请求只保留最新的一条（同一指令；SET_EQ 是同一频点），
 /// 被替换的调用拿到最新那条的结果。拖音量时不会排起长队，界面不会越拖越慢。
 ///
+/// 例外：拖音量中途的 SET_VOLUME 不等应答（硬件方 2026-12-13），见 [setVolume] 的 `waitForReply`；
+/// SET_WORK_MODE 不等应答（设备切换工作模式会重启），见 [setWorkMode]。
+///
 /// 一个 [ProtocolClient] 对应一台已连接设备的一条透传通道。断开后丢弃，重连后新建一个。
 class ProtocolClient {
   ProtocolClient(
@@ -120,7 +135,8 @@ class ProtocolClient {
     this.timeout = Protocol.responseTimeout,
     this.busyRetryDelay = Protocol.busyRetryDelay,
     this.noAck = false,
-  }) {
+    BleLog? log,
+  }) : _bleLog = log ?? BleLog.shared {
     _subscription = _transport.incoming.listen(
       _onData,
       onError: (Object _) {},
@@ -139,6 +155,9 @@ class ProtocolClient {
   /// 固件加上应答后不再需要；默认关闭，正式版走正常的应答流程。
   final bool noAck;
 
+  /// 联调日志（[BleLog]）；没打开时为 null。
+  final BleLog? _bleLog;
+
   late final StreamSubscription<Uint8List> _subscription;
   final _decoder = FrameDecoder();
   final _notifications = StreamController<DeviceNotification>.broadcast();
@@ -148,6 +167,9 @@ class ProtocolClient {
 
   /// 正在等应答的那条请求（最多一条）。
   _Pending? _inFlight;
+
+  /// 不等应答发出去、应答还没到的指令条数，按指令码记。
+  final Map<int, int> _unconfirmed = {};
   bool _pumping = false;
   int _nextSeq = 1;
   bool _closed = false;
@@ -201,18 +223,27 @@ class ProtocolClient {
   /// SET_VOLUME（5.4）：[volume] 必须在 0–64。返回设备实际设置的音量 0–64。
   ///
   /// 拖动刻度时只在换算后的硬件音量变化时调用，每 100ms 最多一次（第 7.2 节），由调用方节流。
-  Future<int> setVolume(int volume) {
+  ///
+  /// [waitForReply] 为 false：拖动中途用（硬件方 2026-12-13：拖的时候照发，让声音跟着变，但不要每条都检验应答，
+  /// 只检验松手最后一条）。照常排队，轮到时发出去就算完成，不等应答，返回 [volume]。
+  /// 这些指令的应答晚到时，不会被当成之后那条等应答的 SET_VOLUME 的应答（见 [_isUnconfirmedReply]）。
+  Future<int> setVolume(int volume, {bool waitForReply = true}) {
     RangeError.checkValueInInterval(volume, 0, Protocol.maxVolume, 'volume');
-    return _set(Cmd.setVolume, [volume], VolumeCodec.decode, volume);
+    return _set(Cmd.setVolume, [volume], VolumeCodec.decode, volume, waitForReply: waitForReply);
   }
 
   /// 返回设备实际的静音状态。
   Future<bool> setMute(bool muted) =>
       _set(Cmd.setMute, [muted ? 1 : 0], MuteCodec.decode, muted);
 
-  /// SET_WORK_MODE（5.7）：切换工作模式 USB / 蓝牙，返回切换后的实际工作模式。
-  Future<WorkMode> setWorkMode(WorkMode mode) =>
-      _set(Cmd.setWorkMode, [WorkModeCodec.encode(mode)], WorkModeCodec.decodeData, mode);
+  /// SET_WORK_MODE（5.7）：切换工作模式 USB / 蓝牙。
+  ///
+  /// 不等应答（2026-12-15）：设备切换工作模式会重启，来不及回应答。照常排队，发出去就返回 [mode]。
+  /// 设备重启时蓝牙断开，这个客户端随之作废；切换结果以重连后握手时 GET_STATE 读到的为准。
+  /// 设备要是重启前还回了应答，会被当作不等应答那几条的应答丢掉（见 [_isUnconfirmedReply]）。
+  Future<WorkMode> setWorkMode(WorkMode mode) => _set(
+      Cmd.setWorkMode, [WorkModeCodec.encode(mode)], WorkModeCodec.decodeData, mode,
+      waitForReply: false);
 
   /// SET_LO_MODE（5.8）：[lineOut] 为 true 切到 LO 模式，false 回到增益模式。返回切换后的实际模式。
   Future<bool> setLoMode(bool lineOut) =>
@@ -241,6 +272,7 @@ class ProtocolClient {
       job.completer.completeError(const ProtocolClosedException());
     }
     _queue.clear();
+    _unconfirmed.clear();
     await _subscription.cancel();
     await _notifications.close();
   }
@@ -248,12 +280,19 @@ class ProtocolClient {
   // ---------------------------------------------------------- 内部
 
   /// 设置指令。[noAck] 时只发不等应答，返回 [requested]（设备后来回的应答会被当作过期应答丢掉）。
-  Future<T> _set<T>(
-      int cmd, List<int> payload, T Function(List<int> data) decode, T requested) async {
-    if (!noAck) return _call(cmd, payload, decode);
-    _ensureOpen();
-    await _transport.write(Frame(seq: _allocateSeq(), cmd: cmd, payload: payload).encode());
-    return requested;
+  /// [waitForReply] 为 false 时照常排队，发出去就返回 [requested]，不等应答（见 [setVolume]）。
+  Future<T> _set<T>(int cmd, List<int> payload, T Function(List<int> data) decode, T requested,
+      {bool waitForReply = true}) async {
+    if (noAck) {
+      _ensureOpen();
+      await _write(Frame(seq: _allocateSeq(), cmd: cmd, payload: payload));
+      return requested;
+    }
+    if (!waitForReply) {
+      await _enqueue(_Job(cmd, payload, waitForReply: false));
+      return requested;
+    }
+    return _call(cmd, payload, decode);
   }
 
   /// 发请求、等应答、处理状态码，并把数据解码成 [T]。
@@ -268,6 +307,7 @@ class ProtocolClient {
       try {
         return decode(values);
       } on FormatException catch (e) {
+        _log('${Cmd.name(cmd)} 应答格式不对：${_why(e)}（数据 ${hex(reply.payload)}）');
         throw ProtocolFormatException(e.message, reply);
       }
     }
@@ -293,9 +333,12 @@ class ProtocolClient {
   ///
   /// 请求先排队，等前面的请求都结束后再发（见类注释）。队里已经有一条同类请求还没发出时，
   /// 用这条替换它：旧的从队里拿掉，新的排到队尾，旧调用拿到新请求的结果。
-  Future<Frame> _request(int cmd, List<int> payload) {
+  Future<Frame> _request(int cmd, List<int> payload) async =>
+      (await _enqueue(_Job(cmd, payload)))!;
+
+  /// 排队。等应答的请求返回应答帧，不等应答的发出去后返回 null。
+  Future<Frame?> _enqueue(_Job job) {
     _ensureOpen();
-    final job = _Job(cmd, payload);
     final i = _queue.indexWhere((j) => j.sameKind(job));
     if (i >= 0) _queue.removeAt(i).completer.complete(job.completer.future);
     _queue.add(job);
@@ -311,7 +354,14 @@ class ProtocolClient {
       while (_queue.isNotEmpty && !_closed) {
         final job = _queue.removeAt(0);
         try {
-          job.completer.complete(await _exchange(job.cmd, job.payload));
+          if (job.waitForReply) {
+            job.completer.complete(await _exchange(job.cmd, job.payload));
+          } else {
+            await _write(Frame(seq: _allocateSeq(), cmd: job.cmd, payload: job.payload),
+                note: '（不等应答）');
+            _unconfirmed.update(job.cmd, (n) => n + 1, ifAbsent: () => 1);
+            job.completer.complete(null);
+          }
         } catch (e, st) {
           job.completer.completeError(e, st);
         }
@@ -349,14 +399,17 @@ class ProtocolClient {
 
   Future<Frame> _sendOnce(int seq, int cmd, List<int> payload) async {
     _ensureOpen();
-    final pending = _Pending(seq, cmd);
+    final pending = _Pending(seq, cmd, payload);
     _inFlight = pending;
     pending.timer = Timer(timeout, () {
+      _log('${Cmd.name(cmd)} ${timeout.inMilliseconds}ms 内没收到能认的应答，超时');
       if (identical(_inFlight, pending)) _inFlight = null;
+      // 前面不等应答的那几条，应答到现在还没来的，就当不会来了，免得把以后的应答当成它们的。
+      _unconfirmed.remove(cmd);
       pending.fail(ProtocolTimeoutException(cmd));
     });
     try {
-      await _transport.write(Frame(seq: seq, cmd: cmd, payload: payload).encode());
+      await _write(Frame(seq: seq, cmd: cmd, payload: payload));
     } catch (e) {
       if (identical(_inFlight, pending)) _inFlight = null;
       pending.fail(e);
@@ -371,11 +424,75 @@ class ProtocolClient {
     return seq;
   }
 
+  Future<void> _write(Frame frame, {String note = ''}) {
+    final bytes = frame.encode();
+    _log('发送 ${Cmd.name(frame.cmd)}$note：${hex(bytes)}');
+    return _transport.write(bytes);
+  }
+
+  static bool _sameBytes(List<int> a, List<int> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  /// [frame] 是不是前面不等应答发出去的那几条之一的应答（是的话不检验，丢掉）。
+  ///
+  /// 设备按顺序执行、按顺序回应答，但带不回序号：松手那条在等应答时，先到的可能是拖动中途那几条的。
+  /// 所以那几条的应答还没到齐时，同一指令的应答一律算它们的；只有“成功、数据和正在等的请求一样”
+  /// 的应答直接算正在等的那条（中途有应答丢了也不会一直对不上，等到超时）。
+  bool _isUnconfirmedReply(Frame frame) {
+    for (final MapEntry(key: cmd, value: count) in _unconfirmed.entries) {
+      if (count == 0 || frame.cmd != Cmd.responseOf(cmd)) continue;
+      final pending = _inFlight;
+      final data = frame.payload;
+      if (pending != null &&
+          pending.cmd == cmd &&
+          data.isNotEmpty &&
+          data.first == ProtocolStatus.success.code &&
+          _sameBytes(data.sublist(1), pending.payload)) {
+        _unconfirmed.remove(cmd);
+        return false;
+      }
+      _unconfirmed[cmd] = count - 1;
+      _log('${Cmd.name(cmd)} 的应答是前面不等应答的那几条的，不检验：${hex(data)}');
+      return true;
+    }
+    return false;
+  }
+
+  /// 格式错误的原因，带上出问题的那个值（十六进制）。
+  static String _why(FormatException e) {
+    final v = e.source;
+    return v is int ? '${e.message}，收到 ${hex([v])}（十进制 $v）' : e.message;
+  }
+
+  void _log(String message) => _bleLog?.add(message);
+
+  /// 坏帧具体哪里不对。CRC 按协议从版本号算到数据最后一个字节（帧头、CRC、帧尾不算）。
+  static String _corruption(CorruptedFrame f) {
+    final reasons = [
+      if (!f.crcOk)
+        'CRC 不对：帧里是 ${hex([f.receivedCrc])}，应为 ${hex([f.expectedCrc])}'
+            '（CRC-8/SMBUS，从版本号算到数据最后一个字节，共 ${f.bytes.length - 5} 字节）',
+      if (!f.tailOk) '帧尾不是 AA 55：收到 ${hex(f.bytes.sublist(f.bytes.length - 2))}',
+    ];
+    return reasons.join('；');
+  }
+
   void _onData(Uint8List bytes) {
     if (_closed) return;
+    _log('收到：${hex(bytes)}');
     for (final event in _decoder.add(bytes)) {
-      // App 端收到坏帧时不回复，对应的请求会超时（第 7.2 节）。
-      if (event is DecodedFrame) _onFrame(event.frame);
+      switch (event) {
+        case DecodedFrame(:final frame):
+          _onFrame(frame);
+        case final CorruptedFrame bad:
+          // App 端收到坏帧时不回复，对应的请求会超时（第 7.2 节）。
+          _log('丢掉一帧 ${Cmd.name(bad.cmd)}：${_corruption(bad)}');
+      }
     }
   }
 
@@ -384,20 +501,30 @@ class ProtocolClient {
       try {
         final n = DeviceNotification.decode(frame.cmd, frame.payload);
         if (n != null) _notifications.add(n);
-      } on FormatException {
+      } on FormatException catch (e) {
         // 格式不对的上报直接丢弃；下一次上报或 GET_STATE 会纠正界面。
+          _log('丢掉一条上报 ${Cmd.name(frame.cmd)}：${_why(e)}（数据 ${hex(frame.payload)}）');
       }
       return;
     }
+
+    if (_isUnconfirmedReply(frame)) return;
 
     // 应答：配给正在等的那条请求。没有在等的（已超时、重复的应答）就丢掉。
     final pending = _inFlight;
     if (pending == null) return;
     // 设备带不回序号，应答填 00；带回了序号的，要和请求的一样。
-    if (frame.seq != Protocol.notifySeq && frame.seq != pending.seq) return;
+    if (frame.seq != Protocol.notifySeq && frame.seq != pending.seq) {
+      _log('丢掉一条应答：序号 ${frame.seq} 既不是 00 也不是请求的 ${pending.seq}');
+      return;
+    }
     final matches = frame.cmd == Cmd.responseOf(pending.cmd) ||
         frame.cmd == Cmd.error;
-    if (!matches) return;
+    if (!matches) {
+      _log('丢掉一条应答：指令码 ${hex([frame.cmd])}，正在等的是 ${Cmd.name(pending.cmd)} 的应答'
+          ' ${hex([Cmd.responseOf(pending.cmd)])}');
+      return;
+    }
     _inFlight = null;
     pending.complete(frame);
   }
@@ -409,25 +536,32 @@ class ProtocolClient {
 
 /// 排队等着发的一条请求。
 class _Job {
-  _Job(this.cmd, this.payload);
+  _Job(this.cmd, this.payload, {this.waitForReply = true});
 
   final int cmd;
   final List<int> payload;
-  final completer = Completer<Frame>();
 
-  /// 同类请求：同一指令；SET_EQ 还要是同一频点（不同频点是不同的设置）。
+  /// false：发出去就算完成，不等应答（见 [ProtocolClient.setVolume]、[ProtocolClient.setWorkMode]）。
+  final bool waitForReply;
+
+  /// 等应答的完成时是应答帧，不等应答的是 null。
+  final completer = Completer<Frame?>();
+
+  /// 同类请求：同一指令、同样等不等应答；SET_EQ 还要是同一频点（不同频点是不同的设置）。
   bool sameKind(_Job other) =>
       cmd == other.cmd &&
+      waitForReply == other.waitForReply &&
       (cmd != Cmd.setEq || (payload.isNotEmpty && other.payload.isNotEmpty &&
           payload.first == other.payload.first));
 }
 
 /// 已经发出、正在等应答的请求。
 class _Pending {
-  _Pending(this.seq, this.cmd);
+  _Pending(this.seq, this.cmd, this.payload);
 
   final int seq;
   final int cmd;
+  final List<int> payload;
   final completer = Completer<Frame>();
   Timer? timer;
 

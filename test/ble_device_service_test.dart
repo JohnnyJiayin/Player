@@ -8,6 +8,7 @@ import 'package:bt_remote/models/device_state.dart';
 import 'package:bt_remote/models/eq_settings.dart';
 import 'package:bt_remote/models/gain.dart';
 import 'package:bt_remote/models/work_mode.dart';
+import 'package:bt_remote/protocol/ble_log.dart';
 import 'package:bt_remote/protocol/messages.dart';
 import 'package:bt_remote/protocol/protocol_constants.dart';
 import 'package:bt_remote/protocol/simulated_dsp.dart';
@@ -48,6 +49,7 @@ void main() {
     DateTime Function()? clock,
     bool noAck = false,
     Duration nearbyScanTimeout = scanTimeout,
+    BleLog? log,
   }) {
     final s = BleDeviceService(
       central: central,
@@ -59,6 +61,7 @@ void main() {
       retryInterval: retryInterval,
       commandTimeout: commandTimeout,
       noAck: noAck,
+      log: log,
     );
     services.add(s);
     s.notFormsDevices.listen(notForms.add);
@@ -70,11 +73,11 @@ void main() {
 
   /// 模拟器上挂好设备后启动 Service，等第一轮找完。
   Future<void> boot(List<SimulatedPeripheral> peripherals,
-      {DeviceHistoryStore? history, bool noAck = false}) async {
+      {DeviceHistoryStore? history, bool noAck = false, BleLog? log}) async {
     for (final p in peripherals) {
       central.add(p);
     }
-    service = start(history: history, noAck: noAck);
+    service = start(history: history, noAck: noAck, log: log);
     await service.ready;
     await until(() => service.devices.any((d) => d.isOnline), reason: '没有设备上线');
   }
@@ -84,7 +87,8 @@ void main() {
 
   setUp(() {
     notForms.clear();
-    central = SimulatedBleCentral(latency: const Duration(milliseconds: 1));
+    central = SimulatedBleCentral(
+        latency: const Duration(milliseconds: 1), restartTime: const Duration(milliseconds: 50));
   });
 
   tearDown(() async {
@@ -708,17 +712,28 @@ void main() {
       expect(service.state.isMuted, isFalse);
     });
 
-    test('C-08 工作模式 USB / 蓝牙：发 SET_WORK_MODE，以回传为准，不改变其他状态', () async {
+    test('C-08 工作模式 USB / 蓝牙：发 SET_WORK_MODE 不等应答；设备重启 → 离线 → 自动重连，读到新的工作模式',
+        () async {
       await boot([forms(a)]);
       await until(() => service.currentDevice?.canControl ?? false);
       final before = service.state;
       expect(before.workMode, WorkMode.usb);
 
+      final watch = Stopwatch()..start();
       await service.setWorkMode(WorkMode.bluetooth);
-      expect(dspOf(a).status.workMode, WorkMode.bluetooth);
-      expect(service.state, before.copyWith(workMode: WorkMode.bluetooth));
+      expect(watch.elapsed, lessThan(commandTimeout), reason: '不等应答');
+      expect(service.state.workMode, WorkMode.usb, reason: '界面等重连后读到的再变');
       expect(dspOf(a).received.last.cmd, Cmd.setWorkMode);
       expect(dspOf(a).received.last.payload, [0x01]);
+
+      // 设备重启：显示离线。
+      await until(() => !(service.currentDevice?.isOnline ?? true), reason: '设备重启时应显示离线');
+      expect(service.currentDevice?.id, a);
+
+      // 重启完自动重连，GET_STATE 读到新的工作模式，其他状态不变。
+      await until(() => service.currentDevice?.canControl ?? false, reason: '重启完应自动重连');
+      expect(service.state, before.copyWith(workMode: WorkMode.bluetooth));
+      expect(dspOf(a).received.last.cmd, Cmd.getState);
     });
 
     test('连上时从 GET_STATE 读到工作模式、LO 模式和低电量', () async {
@@ -892,6 +907,45 @@ void main() {
     expect(await names.load(), {a: '客厅'});
     await service.renameDevice(a, '  ');
     expect(service.currentDevice?.displayName, 'FORMS');
+  });
+
+  group('联调：日志页的调试按钮（测试版，免应答）', () {
+    late BleLog log;
+    List<String> texts() => log.entries.map((e) => e.text).toList();
+
+    setUp(() => log = BleLog());
+
+    test('GET_DEVICE_INFO / GET_STATE 回复正确：记下发出、收到的字节和“检验通过”', () async {
+      await boot([forms(a)], noAck: true, log: log);
+      expect(dspOf(a).received, isEmpty, reason: '免应答模式连上时不握手');
+
+      await service.debugGetDeviceInfo();
+      expect(texts(), contains('发送 GET_DEVICE_INFO：A5 5A 01 01 01 00 68 AA 55'));
+      expect(texts(), contains('收到：A5 5A 01 00 81 04 00 01 01 00 27 AA 55'));
+      expect(texts().last, 'GET_DEVICE_INFO 检验通过：协议版本 01，型号 Forms，工作模式 usb');
+
+      await service.debugGetState();
+      expect(texts(), contains(startsWith('发送 GET_STATE：')));
+      expect(texts().last, startsWith('GET_STATE 检验通过：增益 M，音量 32，静音 false'));
+    });
+
+    test('设备不回：检验不通过，原因是超时', () async {
+      await boot([forms(a, dsp: SimulatedDsp(legacyFirmware: true))], noAck: true, log: log);
+      await service.debugGetDeviceInfo();
+      expect(texts().last, startsWith('GET_DEVICE_INFO 检验不通过：超时'));
+    });
+
+    test('型号不对：检验不通过，写出收到的型号', () async {
+      await boot([forms(a, dsp: SimulatedDsp(modelCode: 0x07))], noAck: true, log: log);
+      await service.debugGetDeviceInfo();
+      expect(texts().last, startsWith('GET_DEVICE_INFO 检验不通过：型号 07 不是 Forms（应为 01）'));
+    });
+
+    test('回了错误状态码：写出状态码', () async {
+      await boot([forms(a, dsp: SimulatedDsp(protocolVersion: 0x02))], noAck: true, log: log);
+      await service.debugGetDeviceInfo();
+      expect(texts().last, startsWith('GET_DEVICE_INFO 检验不通过：设备回了状态码 05'));
+    });
   });
 }
 

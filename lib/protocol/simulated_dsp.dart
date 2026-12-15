@@ -18,7 +18,8 @@ import 'protocol_transport.dart';
 ///   LO 模式下 gain 保留切到 LO 之前的档位（协议第 9 节的建议，还没确认）。
 /// - 增益和音量互相独立，切换增益或 LO 不改变音量（Q2）。
 /// - 音量 0–64，就是硬件内部音量；设备按键每次加减 4（协议 v0.3）。
-/// - 工作模式 USB / 蓝牙（SET_WORK_MODE），切换不影响其他字段。
+/// - 工作模式 USB / 蓝牙（SET_WORK_MODE），切换不影响其他字段。切换后设备重启（2026-12-15）：
+///   不回应答，蓝牙断开（[restarts] 发出一个事件，由模拟的蓝牙负责断开、过一会儿重新开机）。
 /// - 只报是否低电量，没有电量百分比；低电量状态变化时上报 NOTIFY_STATE（[setLowBattery]）。
 /// - 没有序列号（Q7），也没有固件版本号：GET_DEVICE_INFO 回协议版本、型号和当前工作模式（5.1）。
 /// - EQ（5.9）：SET_EQ 每次设一个频点；设备记住 10 个频点的增益（[eq]）。
@@ -86,6 +87,7 @@ class SimulatedDsp implements ProtocolTransport {
   bool _corruptNextRequest = false;
   bool _corruptNextReply = false;
   bool _connected = true;
+  final _restarts = StreamController<void>.broadcast();
 
   /// DSP 正确收到的帧（不含坏帧），按收到顺序。
   final List<Frame> received = [];
@@ -98,6 +100,9 @@ class SimulatedDsp implements ProtocolTransport {
   EqSettings get eq => _eq;
 
   bool get isConnected => _connected;
+
+  /// 设备重启（切换工作模式之后）。`SimulatedBleCentral` 听它断开连接、过一会儿重新开机。
+  Stream<void> get restarts => _restarts.stream;
 
   /// 当前这次连接的数据。[reconnect] 之后是一条新的流，要重新订阅。
   @override
@@ -214,6 +219,7 @@ class SimulatedDsp implements ProtocolTransport {
   void dispose() {
     _cancelTimers();
     if (!_incoming.isClosed) _incoming.close();
+    if (!_restarts.isClosed) _restarts.close();
   }
 
   // ---------------------------------------------------------- DSP 逻辑
@@ -269,8 +275,12 @@ class SimulatedDsp implements ProtocolTransport {
           _send(reply([outOfRange, ..._currentValues(req.cmd)]));
           return;
         }
-        // 只切工作模式，其他状态不动（5.7）。
+        // 只切工作模式，其他状态不动（5.7）；切完设备重启，不回应答，蓝牙断开（2026-12-15）。
+        // 设置断电保存，重连后读到的是新的工作模式。
         _status = _status.copyWith(workMode: WorkModeCodec.decode(p[0]));
+        unawaited(disconnect());
+        if (!_restarts.isClosed) _restarts.add(null);
+        return;
       case Cmd.setLoMode:
         if (p.length != 1 || p[0] > 0x01) {
           _send(reply([outOfRange, ..._currentValues(req.cmd)]));

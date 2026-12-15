@@ -15,6 +15,14 @@ import 'package:flutter_test/flutter_test.dart';
 /// 测试里把超时缩短，不用真等 2 秒。
 const shortTimeout = Duration(milliseconds: 150);
 
+Future<void> until(bool Function() condition, {String? reason}) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 3));
+  while (!condition()) {
+    if (DateTime.now().isAfter(deadline)) fail(reason ?? '等了 3 秒条件还没成立');
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+}
+
 void main() {
   late SimulatedDsp dsp;
   late ProtocolClient client;
@@ -179,23 +187,41 @@ void main() {
           [0x00, 0x01, 0x02]);
     });
 
-    test('SET_WORK_MODE（13）：切换 USB / 蓝牙，返回设备回传的值；不影响其他字段', () async {
+    test('SET_WORK_MODE（13）：设备切换后重启，不等应答；重连后读到新的工作模式，其他字段不变', () async {
       await client.setGain(Gain.high);
       await client.setVolume(40);
       await client.setMute(true);
       final before = await client.getState();
 
+      final watch = Stopwatch()..start();
       expect(await client.setWorkMode(WorkMode.bluetooth), WorkMode.bluetooth);
-      expect(dsp.status.workMode, WorkMode.bluetooth);
-      expect(await client.getState(), before.copyWith(workMode: WorkMode.bluetooth));
-      expect(await client.setWorkMode(WorkMode.usb), WorkMode.usb);
-      expect(await client.getState(), before);
+      expect(watch.elapsed, lessThan(shortTimeout), reason: '发出去就返回，不等应答');
+
+      // 设备重启：蓝牙断开，这个客户端作废。
+      await until(() => client.isClosed);
+      expect(dsp.isConnected, isFalse);
+      expect(dsp.status, before.copyWith(workMode: WorkMode.bluetooth));
+
+      dsp.reconnect();
+      final again = connect(dsp);
+      final r = await again.handshake() as HandshakeOk;
+      expect(r.info.workMode, WorkMode.bluetooth);
+      expect(r.status, before.copyWith(workMode: WorkMode.bluetooth));
+      await again.close();
 
       final sent = dsp.received.where((f) => f.cmd == 0x13).toList();
       expect(sent.map((f) => f.payload.toList()), [
         [0x01],
-        [0x00],
       ]);
+    });
+
+    test('SET_WORK_MODE：设备没重启、回了应答（如拒绝）也不检验，不影响后面的指令', () async {
+      dsp.injectStatus(ProtocolStatus.busy);
+      expect(await client.setWorkMode(WorkMode.bluetooth), WorkMode.bluetooth);
+      expect(await client.getState(), const DeviceStatus(gain: Gain.mid, volume: 32, isMuted: false));
+      expect(client.isClosed, isFalse);
+      expect(dsp.received.map((f) => f.cmd), [Cmd.setWorkMode, Cmd.getState],
+          reason: '不重发 SET_WORK_MODE');
     });
 
     test('SET_LO_MODE（14）：切到 LO 再回增益模式；gain 保留原档位，其他字段不变', () async {
@@ -330,6 +356,90 @@ void main() {
       t.reply(t.sent[1], [0, 12]); // 第 2 条的应答（序号 02）
       expect(await second, 12);
       await c.close();
+    });
+  });
+
+  group('拖音量：中途不等应答，只检验松手那条（硬件方 2026-12-13）', () {
+    late _ManualTransport t;
+    late ProtocolClient c;
+
+    setUp(() {
+      t = _ManualTransport();
+      c = ProtocolClient(t, timeout: shortTimeout);
+    });
+
+    tearDown(() => c.close());
+
+    test('中途的几条发出去就返回，不等应答；松手那条等它自己的应答，晚到的中途应答不算它的', () async {
+      expect(await c.setVolume(10, waitForReply: false), 10);
+      expect(await c.setVolume(20, waitForReply: false), 20);
+      expect(t.sent.map((f) => f.payload), [
+        [10],
+        [20],
+      ], reason: '没等应答，第二条接着就发了');
+
+      var done = false;
+      final last = c.setVolume(30)..whenComplete(() => done = true);
+      await Future<void>.delayed(Duration.zero);
+      expect(t.sent.length, 3);
+
+      // 设备按顺序回，序号都填 00。前两条是中途那两条的应答。
+      t.reply(t.sent[0], [0, 10], seq: 0);
+      t.reply(t.sent[1], [0, 20], seq: 0);
+      await Future<void>.delayed(Duration.zero);
+      expect(done, isFalse, reason: '中途的应答不能当成松手那条的');
+
+      t.reply(t.sent[2], [0, 30], seq: 0);
+      expect(await last, 30);
+    });
+
+    test('中途那条被拒绝（状态码不是 00）：不检验，不影响松手那条', () async {
+      await c.setVolume(64, waitForReply: false);
+      final last = c.setVolume(40);
+      await Future<void>.delayed(Duration.zero);
+      t.reply(t.sent[0], [ProtocolStatus.outOfRange.code, 32], seq: 0);
+      t.reply(t.sent[1], [0, 40], seq: 0);
+      expect(await last, 40);
+    });
+
+    test('中途有应答丢了：松手那条的应答（成功、音量对得上）照样认', () async {
+      await c.setVolume(10, waitForReply: false);
+      await c.setVolume(20, waitForReply: false);
+      final last = c.setVolume(30);
+      await Future<void>.delayed(Duration.zero);
+      t.reply(t.sent[2], [0, 30], seq: 0); // 中途两条的应答都没来
+      expect(await last, 30);
+
+      // 之后的指令不受影响。
+      final next = c.setVolume(31);
+      await Future<void>.delayed(Duration.zero);
+      t.reply(t.sent[3], [0, 31], seq: 0);
+      expect(await next, 31);
+    });
+
+    test('中途的应答都到了以后，松手那条被拒绝：照常报错，带回设备当前音量', () async {
+      await c.setVolume(10, waitForReply: false);
+      t.reply(t.sent[0], [0, 10], seq: 0); // 中途那条的应答先到了
+      final last = c.setVolume(64);
+      await Future<void>.delayed(Duration.zero);
+      t.reply(t.sent[1], [ProtocolStatus.outOfRange.code, 10], seq: 0);
+      await expectLater(
+        last,
+        throwsA(isA<ProtocolStatusException>().having((e) => e.current, 'current', 10)),
+      );
+    });
+
+    test('有请求在等应答时，中途那条排在它后面发（一次只等一条的约定不变）', () async {
+      final state = c.getState();
+      await Future<void>.delayed(Duration.zero);
+      final volume = c.setVolume(10, waitForReply: false);
+      await Future<void>.delayed(Duration.zero);
+      expect(t.sent.map((f) => f.cmd), [Cmd.getState]);
+
+      t.reply(t.sent[0], [0, 1, 32, 0, 0, 0, 0], seq: 0);
+      await state;
+      expect(await volume, 10);
+      expect(t.sent.map((f) => f.cmd), [Cmd.getState, Cmd.setVolume]);
     });
   });
 
@@ -521,10 +631,10 @@ void main() {
 
     test('断开后重连：新建客户端重新握手，读到断开前的设置（断电保存）', () async {
       await client.setLoMode(true);
-      await client.setWorkMode(WorkMode.bluetooth);
       await client.setVolume(15);
-      await dsp.disconnect();
-      expect(client.isClosed, isTrue);
+      // 切换工作模式设备会重启：蓝牙断开。
+      await client.setWorkMode(WorkMode.bluetooth);
+      await until(() => client.isClosed);
       await expectLater(dsp.write(Frame(seq: 1, cmd: Cmd.getState).encode()),
           throwsStateError);
 

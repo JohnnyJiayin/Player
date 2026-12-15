@@ -135,7 +135,10 @@ abstract class DeviceService {
   Future<void> setLoMode(bool lineOut);
 
   /// [volume] 是界面音量 0–100，由 Service 换算成硬件音量 0–64 下发。
-  Future<void> setVolume(int volume);
+  ///
+  /// [waitForReply] 为 false：拖动中途用，发出去就返回，不等设备应答、不检验，也不改 [state]；
+  /// 松手时再用默认的 true 发最终值，以它的应答为准（硬件方 2026-12-13）。
+  Future<void> setVolume(int volume, {bool waitForReply = true});
 
   Future<void> setMuted(bool muted);
 

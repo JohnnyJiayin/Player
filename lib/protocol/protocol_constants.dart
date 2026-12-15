@@ -68,6 +68,7 @@ abstract final class Cmd {
   static const setMute = 0x12;
 
   /// SET_WORK_MODE（5.7）：切换工作模式 USB / 蓝牙。请求 1 字节 work_mode，应答 status + work_mode。
+  /// 设备切换后会重启，App 不等应答（2026-12-15）。
   static const setWorkMode = 0x13;
 
   /// SET_LO_MODE（5.8）：切换增益模式 / LO 模式。请求 1 字节 lo_mode，应答 status + lo_mode。
