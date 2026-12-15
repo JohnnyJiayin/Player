@@ -16,6 +16,9 @@ class _RecordingDeviceService implements DeviceService {
   _RecordingDeviceService({this.state = const DeviceState.initial()});
 
   final volumeCalls = <int>[];
+
+  /// 每次 setVolume 的 waitForReply，和 [volumeCalls] 一一对应。
+  final volumeWaits = <bool>[];
   final gainCalls = <Gain>[];
   final loModeCalls = <bool>[];
   final workModeCalls = <WorkMode>[];
@@ -94,7 +97,10 @@ class _RecordingDeviceService implements DeviceService {
   Future<void> setMuted(bool muted) async {}
 
   @override
-  Future<void> setVolume(int volume) async => volumeCalls.add(volume);
+  Future<void> setVolume(int volume, {bool waitForReply = true}) async {
+    volumeCalls.add(volume);
+    volumeWaits.add(waitForReply);
+  }
 
   @override
   Future<void> setWorkMode(WorkMode mode) async => workModeCalls.add(mode);
@@ -131,6 +137,8 @@ void main() {
     vm.onVolumeChanged(70);
     vm.onVolumeChangeEnd(72);
     expect(service.volumeCalls, [52, 60, 72]);
+    expect(service.volumeWaits, [false, false, true],
+        reason: '拖动中途的不等应答，只有松手那条等应答、检验（硬件方 2026-12-13）');
 
     service.push(const DeviceState(gain: Gain.mid, volume: 72, isMuted: false));
     await tester.pump();
@@ -164,7 +172,9 @@ void main() {
     expect(service.volumeCalls, [52, 51]);
 
     vm.onVolumeChangeEnd(51);
-    expect(service.volumeCalls, [52, 51], reason: '最终值刚刚已经发过，松手不重复发');
+    expect(service.volumeCalls, [52, 51, 51],
+        reason: '最终值刚刚发过，但那条没等应答：松手再发一条等应答的');
+    expect(service.volumeWaits, [false, false, true]);
     await tester.pump(const Duration(seconds: 1));
 
     vm.dispose();

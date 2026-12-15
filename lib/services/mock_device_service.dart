@@ -202,7 +202,7 @@ class MockDeviceService implements DeviceService {
 
   /// 界面音量用 [uiToDevice] 换成硬件音量下发；设备应答实际音量后再换回界面音量。
   @override
-  Future<void> setVolume(int volume) {
+  Future<void> setVolume(int volume, {bool waitForReply = true}) {
     final id = _currentId;
     return _updateState((s) {
       final ui = volume.clamp(0, uiVolumeMax);

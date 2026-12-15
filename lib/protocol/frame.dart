@@ -93,11 +93,30 @@ class DecodedFrame extends DecodeEvent {
 
 /// 帧头和长度都对，但 CRC 错或帧尾不是 `AA 55`。设备端据此回 ERROR 帧，并尽量带回原序号（第 7.1 节）。
 class CorruptedFrame extends DecodeEvent {
-  const CorruptedFrame({required this.seq, required this.cmd});
+  const CorruptedFrame({
+    required this.seq,
+    required this.cmd,
+    this.bytes = const [],
+    this.receivedCrc = 0,
+    this.expectedCrc = 0,
+    this.tailOk = true,
+  });
 
   /// 从损坏的帧里读到的序号，不一定可信。
   final int seq;
   final int cmd;
+
+  /// 按长度字节切出来的整帧（联调日志用）。
+  final List<int> bytes;
+
+  /// 帧里带的 CRC，和按版本号到数据最后一个字节算出来的 CRC。
+  final int receivedCrc;
+  final int expectedCrc;
+
+  /// 帧尾是不是 `AA 55`。
+  final bool tailOk;
+
+  bool get crcOk => receivedCrc == expectedCrc;
 }
 
 /// 从字节流里切出完整的帧（第 2 节：模块到 DSP 的串口可能拆分或合并数据）。
@@ -140,7 +159,8 @@ class FrameDecoder {
       // 帧头(2) | 版本 … 数据 | CRC | 帧尾(2)
       final body = _buf.sublist(2, total - 3);
       final tailOk = _buf[total - 2] == Protocol.tail0 && _buf[total - 1] == Protocol.tail1;
-      if (tailOk && crc8(body) == _buf[total - 3]) {
+      final expected = crc8(body);
+      if (tailOk && expected == _buf[total - 3]) {
         events.add(DecodedFrame(Frame(
           version: body[0],
           seq: body[1],
@@ -149,7 +169,14 @@ class FrameDecoder {
         )));
         _buf.removeRange(0, total);
       } else {
-        events.add(CorruptedFrame(seq: _buf[3], cmd: _buf[4]));
+        events.add(CorruptedFrame(
+          seq: _buf[3],
+          cmd: _buf[4],
+          bytes: _buf.sublist(0, total),
+          receivedCrc: _buf[total - 3],
+          expectedCrc: expected,
+          tailOk: tailOk,
+        ));
         _buf.removeAt(0);
       }
     }

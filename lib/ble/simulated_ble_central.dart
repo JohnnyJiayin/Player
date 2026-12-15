@@ -47,6 +47,7 @@ class SimulatedPeripheral {
 /// - [systemDevices] 只返回系统里已连接的；[scan] 只扫到开着机、还没连上的
 /// - 连上之后要先打开 TX 通知才收得到设备的数据
 /// - [powerOff] 模拟设备关机 / 走远：连接断开并发出断开事件；[powerOn] 之后能重新找到
+/// - 设备切换工作模式后重启（[SimulatedDsp.restarts]）：连接断开，[restartTime] 之后重新开机
 /// - [setAdapterState]、[permissionDenied] 模拟蓝牙关闭和没有权限
 ///
 /// 整套 App（`BleDeviceService` → `BleProtocolTransport` → `ProtocolClient`）跑在它上面，
@@ -55,6 +56,7 @@ class SimulatedBleCentral implements BleCentral {
   SimulatedBleCentral({
     Iterable<SimulatedPeripheral> peripherals = const [],
     this.latency = const Duration(milliseconds: 20),
+    this.restartTime = const Duration(seconds: 2),
     BleAdapterState adapterState = BleAdapterState.on,
   }) : _adapter = adapterState {
     for (final p in peripherals) {
@@ -134,6 +136,10 @@ class SimulatedBleCentral implements BleCentral {
   /// 连接、发现服务、扫描到设备各自花的时间。
   final Duration latency;
 
+  /// 设备重启（切换工作模式之后）多久重新开机。
+  final Duration restartTime;
+  final Set<Timer> _restartTimers = {};
+
   /// 用户拒绝了蓝牙权限：查系统设备、扫描、连接都报 [BlePermissionException]。
   bool permissionDenied = false;
 
@@ -150,8 +156,22 @@ class SimulatedBleCentral implements BleCentral {
   // ---------------------------------------------------------- 模拟器控制
 
   void add(SimulatedPeripheral peripheral) {
-    _links[peripheral.id] = _Link(peripheral);
+    final link = _links[peripheral.id] = _Link(peripheral);
+    link.restartSub = peripheral.dsp.restarts.listen((_) => _restart(peripheral.id));
     if (peripheral.poweredOn) _advertise(peripheral);
+  }
+
+  /// 设备重启：先关机（连接断开），[restartTime] 之后开机，系统蓝牙的连接状态照旧。
+  void _restart(String id) {
+    if (_disposed) return;
+    final systemConnected = peripheral(id).systemConnected;
+    powerOff(id);
+    late final Timer timer;
+    timer = Timer(restartTime, () {
+      _restartTimers.remove(timer);
+      if (!_disposed) powerOn(id, systemConnected: systemConnected);
+    });
+    _restartTimers.add(timer);
   }
 
   SimulatedPeripheral peripheral(String id) => _link(id).peripheral;
@@ -198,11 +218,16 @@ class SimulatedBleCentral implements BleCentral {
 
   Future<void> dispose() async {
     _disposed = true;
+    for (final t in _restartTimers) {
+      t.cancel();
+    }
+    _restartTimers.clear();
     for (final scan in _scans.toList()) {
       scan.finish();
     }
     for (final link in _links.values) {
       await link.dspSub?.cancel();
+      await link.restartSub?.cancel();
       link.peripheral.dsp.dispose();
       await link.notify.close();
     }
@@ -367,6 +392,7 @@ class _Link {
   final SimulatedPeripheral peripheral;
   final notify = StreamController<Uint8List>.broadcast();
   StreamSubscription<Uint8List>? dspSub;
+  StreamSubscription<void>? restartSub;
   bool connected = false;
   bool notifyOn = false;
 }

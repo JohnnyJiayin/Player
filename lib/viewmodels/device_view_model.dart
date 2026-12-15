@@ -13,7 +13,7 @@ import '../services/device_service.dart';
 /// 控制主页的状态。只依赖抽象的 [DeviceService]。
 ///
 /// 界面上显示的增益、静音和音量数值，一律来自 Service 推送的 [state]。
-/// 唯一的例外是音量滑块的圆点：拖动时它必须跟着手指走，
+/// 唯一的例外是音量（指针和数字）：拖动时它必须跟着手指走，
 /// 所以拖动中和"等待设备回传最终值"的这段时间里，用 [sliderVolume] 显示手指位置。
 class DeviceViewModel extends ChangeNotifier {
   DeviceViewModel(this._service)
@@ -65,6 +65,7 @@ class DeviceViewModel extends ChangeNotifier {
   int? _queuedVolume;
 
   /// 这次拖动里最近一次下发的界面音量；还没下发过是 null。
+  /// 拖动中途下发的都不等应答，所以不是 null 就说明松手时还要发一条等应答的。
   int? _lastSentVolume;
 
   /// 设备列表：在线在前，离线在后，组内保持原顺序。
@@ -133,7 +134,8 @@ class DeviceViewModel extends ChangeNotifier {
   /// 用来显示的音量数值：设备回传的音量。
   int get volume => _state.volume;
 
-  /// 音量指针（滑块圆点 / 刻度窗指针）的位置。LO 模式下停在设备回传的音量，拖到一半的值作废。
+  /// 音量指针（滑块圆点 / 刻度窗指针）的位置，也是音量数字显示的值：拖动中跟着手指，
+  /// 松手后等设备回传（失败时退回设备的值）。LO 模式下停在设备回传的音量，拖到一半的值作废。
   int get sliderVolume =>
       isVolumeFixed ? _state.volume : _pendingVolume ?? _state.volume;
 
@@ -167,7 +169,8 @@ class DeviceViewModel extends ChangeNotifier {
     _guard(_service.setLoMode(lineOut));
   }
 
-  /// 切换工作模式 USB / 蓝牙：下发 SET_WORK_MODE，界面等设备回传后再变（C-08）。
+  /// 切换工作模式 USB / 蓝牙：下发 SET_WORK_MODE（C-08）。设备切换会重启、不回应答，
+  /// 界面先不变：设备断开显示离线，重连后读到新的工作模式再变。
   void setWorkMode(WorkMode mode) {
     if (!canControl || mode == workMode) return;
     _guard(_service.setWorkMode(mode));
@@ -196,6 +199,7 @@ class DeviceViewModel extends ChangeNotifier {
   }
 
   /// 拖动中：圆点跟手；只有换算后的硬件音量变了才调 setVolume，每 [volumeThrottle] 最多一次。
+  /// 这些都不等应答（声音跟着变就行），松手那条才等应答、检验（硬件方 2026-12-13）。
   void onVolumeChanged(double value) {
     if (!canAdjustVolume) return;
     _isDraggingVolume = true;
@@ -207,8 +211,9 @@ class DeviceViewModel extends ChangeNotifier {
     _throttledSetVolume(v);
   }
 
-  /// 松手：取消节流中排队的值；最终值和最近一次下发的（没下发过就和设备当前的）不同时才发。
-  /// 已经在 100 或 0 时继续往外拖、点按当前刻度，都不下发。
+  /// 松手：取消节流中排队的值，发一条等应答的最终值。
+  /// 拖动中途发过（那几条没检验）就一定发，哪怕和最后发的那条一样；
+  /// 一条都没发过时，最终值和设备当前的不同才发：已经在 100 或 0 时继续往外拖、点按当前刻度，都不下发。
   void onVolumeChangeEnd(double value) {
     if (!canControl || !_isDraggingVolume) return;
     _isDraggingVolume = false;
@@ -220,7 +225,7 @@ class DeviceViewModel extends ChangeNotifier {
   /// 需要时发出最终值，并让滑块停在这个位置，直到设备回传或超时。
   void _commitVolume(int v) {
     _pendingVolume = v;
-    if (v != (_lastSentVolume ?? _state.volume)) _sendVolume(v);
+    if (_lastSentVolume != null || v != _state.volume) _sendVolume(v, waitForReply: true);
     _pendingVolumeTimer?.cancel();
     _pendingVolumeTimer = Timer(_pendingVolumeTimeout, () {
       _pendingVolume = null;
@@ -232,7 +237,7 @@ class DeviceViewModel extends ChangeNotifier {
   void _throttledSetVolume(int v) {
     if (_throttleTimer == null) {
       if (_changesDeviceVolume(v)) {
-        _sendVolume(v);
+        _sendVolume(v, waitForReply: false);
         _throttleTimer = Timer(volumeThrottle, _onThrottleTick);
       }
     } else {
@@ -245,7 +250,7 @@ class DeviceViewModel extends ChangeNotifier {
     final queued = _queuedVolume;
     _queuedVolume = null;
     if (queued != null && _changesDeviceVolume(queued)) {
-      _sendVolume(queued);
+      _sendVolume(queued, waitForReply: false);
       _throttleTimer = Timer(volumeThrottle, _onThrottleTick);
     }
   }
@@ -260,12 +265,12 @@ class DeviceViewModel extends ChangeNotifier {
     _queuedVolume = null;
   }
 
-  void _sendVolume(int v) {
+  void _sendVolume(int v, {required bool waitForReply}) {
     _lastSentVolume = v;
     final seq = ++_volumeSeq;
     // 只有最后发出的那条音量指令失败，才把指针拉回设备当前值；
     // 拖动中途某一条失败、后面的成功时，指针不动。
-    _guard(_service.setVolume(v), onFailed: () {
+    _guard(_service.setVolume(v, waitForReply: waitForReply), onFailed: () {
       if (seq != _volumeSeq || _isDraggingVolume) return;
       _pendingVolumeTimer?.cancel();
       _pendingVolumeTimer = null;
