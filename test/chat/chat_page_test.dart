@@ -5,6 +5,7 @@ import 'package:bt_remote/viewmodels/auth_view_model.dart';
 import 'package:bt_remote/viewmodels/chat_view_model.dart';
 import 'package:bt_remote/views/chat_page.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
@@ -19,7 +20,10 @@ void main() {
         // 右上角的账号菜单要用。
         ChangeNotifierProvider<AuthViewModel>(create: (_) => AuthViewModel(auth)),
       ],
-      child: MaterialApp(theme: AppTheme.dark, home: const ChatPage()),
+      child: MaterialApp(
+        supportedLocales: const [Locale('zh')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        theme: AppTheme.dark, home: const ChatPage()),
     ));
     await tester.pump();
 

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/app_language.dart';
 import '../theme/app_theme.dart';
 
 enum Agreement {
@@ -22,11 +23,11 @@ class AgreementPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(agreement.title)),
+      appBar: AppBar(title: Text(context.tr(agreement.title))),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(20),
         child: Text(
-          placeholder,
+          context.tr(placeholder),
           style: Theme.of(context)
               .textTheme
               .bodyMedium

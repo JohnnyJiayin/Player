@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:bt_remote/models/digital_filter.dart';
 import 'package:bt_remote/models/eq_settings.dart';
 import 'package:bt_remote/models/gain.dart';
 import 'package:bt_remote/models/work_mode.dart';
@@ -108,9 +109,14 @@ void main() {
       expect(dsp.status, const DeviceStatus(gain: Gain.high, volume: 12, isMuted: true));
     });
 
-    test('GET_STATE 读到全部 6 个字段（C-01）', () async {
+    test('GET_STATE 读到全部字段（C-01）', () async {
       dsp.pressButtons(
-          gain: Gain.low, lineOut: true, volume: 3, muted: true, workMode: WorkMode.bluetooth);
+          gain: Gain.low,
+          lineOut: true,
+          volume: 3,
+          muted: true,
+          workMode: WorkMode.bluetooth,
+          filter: DigitalFilter.slowRollOff);
       dsp.setLowBattery(true);
       expect(
         await client.getState(),
@@ -120,9 +126,39 @@ void main() {
           isMuted: true,
           workMode: WorkMode.bluetooth,
           isLineOut: true,
+          filter: DigitalFilter.slowRollOff,
           isLowBattery: true,
         ),
       );
+    });
+
+    test('SET_FILTER：6 种都能设，返回设备回传的值，其他状态不变（5.10）', () async {
+      final before = dsp.status;
+      for (final filter in DigitalFilter.values) {
+        expect(await client.setFilter(filter), filter);
+        expect(dsp.received.last.cmd, Cmd.setFilter);
+        expect(dsp.received.last.payload, [FilterCodec.encode(filter)]);
+        expect(dsp.status, before.copyWith(filter: filter));
+      }
+    });
+
+    test('SET_FILTER 被拒：异常里带设备当前的滤波器；固件不支持时回 02', () async {
+      await client.setFilter(DigitalFilter.superSlowRollOff);
+      dsp.injectStatus(ProtocolStatus.outOfRange);
+      await expectLater(
+          client.setFilter(DigitalFilter.slowRollOff),
+          throwsA(isA<ProtocolStatusException>()
+              .having((e) => e.status, 'status', ProtocolStatus.outOfRange)
+              .having((e) => e.current, 'current', DigitalFilter.superSlowRollOff)));
+
+      final old = SimulatedDsp(unsupportedCommands: {Cmd.setFilter});
+      final c = connect(old);
+      await expectLater(
+          c.setFilter(DigitalFilter.slowRollOff),
+          throwsA(isA<ProtocolStatusException>()
+              .having((e) => e.status, 'status', ProtocolStatus.unsupportedCommand)));
+      await c.close();
+      old.dispose();
     });
 
     test('设备音量键每次 ±4，到 0 / 64 为止（第 5 节）', () async {
@@ -436,7 +472,7 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(t.sent.map((f) => f.cmd), [Cmd.getState]);
 
-      t.reply(t.sent[0], [0, 1, 32, 0, 0, 0, 0], seq: 0);
+      t.reply(t.sent[0], [0, 1, 32, 0, 0, 0, 0, 0, 0, 0], seq: 0);
       await state;
       expect(await volume, 10);
       expect(t.sent.map((f) => f.cmd), [Cmd.getState, Cmd.setVolume]);
@@ -444,7 +480,7 @@ void main() {
   });
 
   group('第 6 节：主动上报', () {
-    test('设备按键 → NOTIFY_STATE，带完整的 6 个字段', () async {
+    test('设备按键 → NOTIFY_STATE，带完整的状态', () async {
       final next = client.notifications.first;
       dsp.pressButtons(lineOut: true, volume: 10);
       final n = await next as StateChanged;
@@ -500,7 +536,7 @@ void main() {
       await sub.cancel();
     });
 
-    test('NOTIFY_STATE 不是 6 字节或取值不对时丢弃', () async {
+    test('NOTIFY_STATE 不是 9 字节或取值不对时丢弃', () async {
       final t = _ManualTransport();
       final c = ProtocolClient(t, timeout: shortTimeout);
       final got = <DeviceNotification>[];
@@ -510,9 +546,13 @@ void main() {
       // 带 EQ 的 8 字节草案
       t.push(Frame(
           seq: 0, cmd: Cmd.notifyState, payload: [0x01, 0x20, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x00]));
-      t.push(Frame(seq: 0, cmd: Cmd.notifyState, payload: [0x03, 0x20, 0x00, 0x00, 0x00, 0x00]));
-      t.push(Frame(seq: 0, cmd: Cmd.notifyState, payload: [0x01, 0x20, 0x00, 0x00, 0x00, 0x07]));
-      t.push(Frame(seq: 0, cmd: Cmd.notifyState, payload: [0x01, 0x20, 0x00, 0x01, 0x01, 0x01]));
+      void push(List<int> payload) =>
+          t.push(Frame(seq: 0, cmd: Cmd.notifyState, payload: payload));
+      push([0x01, 0x20, 0x00, 0x00, 0x00, 0x00]); // 2026-12-10 版的 6 字节
+      push([0x03, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+      push([0x01, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x06, 0x00]);
+      push([0x01, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07]);
+      push([0x01, 0x20, 0x00, 0x01, 0x01, 0x00, 0x00, 0x03, 0x01]);
       await Future<void>.delayed(Duration.zero);
       expect(got.map((n) => (n as StateChanged).status), [
         const DeviceStatus(
@@ -521,6 +561,7 @@ void main() {
           isMuted: false,
           workMode: WorkMode.bluetooth,
           isLineOut: true,
+          filter: DigitalFilter.shortDelaySlowRollOff,
           isLowBattery: true,
         ),
       ]);
@@ -533,7 +574,7 @@ void main() {
       final got = <DeviceNotification>[];
       c.notifications.listen(got.add);
       t.push(Frame(seq: 0, cmd: 0x41, payload: [30, 1]));
-      t.push(Frame(seq: 0, cmd: Cmd.notifyState, payload: [0, 2, 0, 0, 0, 0]));
+      t.push(Frame(seq: 0, cmd: Cmd.notifyState, payload: [0, 2, 0, 0, 0, 0, 0, 0, 0]));
       await Future<void>.delayed(Duration.zero);
       expect(got, hasLength(1));
       expect((got.single as StateChanged).status.volume, 2);
@@ -571,7 +612,7 @@ void main() {
         ...Frame(
                 seq: Protocol.notifySeq,
                 cmd: Cmd.notifyState,
-                payload: [0x02, 0x0A, 0x00, 0x00, 0x01, 0x00])
+                payload: [0x02, 0x0A, 0x00, 0x00, 0x01, 0x00, 0x00, 0x02, 0x00])
             .encode(),
         ...t.replyBytes(t.sent[0], [0, 20], seq: 0),
       ]);
@@ -702,7 +743,7 @@ void main() {
       t.reply(t.sent[1], [0, 1], seq: 0);
       expect(await mute, isTrue);
       await pumpEventQueue();
-      t.reply(t.sent[2], [0, 1, 20, 1, 0, 0, 0], seq: 0);
+      t.reply(t.sent[2], [0, 1, 20, 1, 0, 0, 0, 0, 0, 0], seq: 0);
       expect((await state).volume, 20);
     });
 
@@ -787,7 +828,7 @@ void main() {
       final state = c.getState();
       await pumpEventQueue();
       t.reply(t.sent[0], [0, 9], seq: 0, cmd: Cmd.responseOf(Cmd.setVolume));
-      t.reply(t.sent[0], [0, 1, 20, 1, 0, 0, 0], seq: 0);
+      t.reply(t.sent[0], [0, 1, 20, 1, 0, 0, 0, 0, 0, 0], seq: 0);
       expect((await state).volume, 20);
     });
 

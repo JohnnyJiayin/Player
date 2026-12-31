@@ -7,6 +7,7 @@ import 'package:bt_remote/protocol/simulated_dsp.dart';
 import 'package:bt_remote/views/ble_log_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -74,7 +75,10 @@ void main() {
         return null;
       });
       final log = BleLog(clock: () => DateTime(2026, 12, 11, 10));
-      await tester.pumpWidget(MaterialApp(home: BleLogPage(log: log)));
+      await tester.pumpWidget(MaterialApp(
+        supportedLocales: const [Locale('zh')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: BleLogPage(log: log)));
       expect(find.text(BleLogPage.emptyMessage), findsOneWidget);
 
       log
@@ -95,12 +99,18 @@ void main() {
   testWidgets('BleLogPage：有调试命令时显示两个按钮，点了发对应指令；没有时不显示', (tester) async {
     final log = BleLog();
     final commands = _FakeCommands();
-    await tester.pumpWidget(MaterialApp(home: BleLogPage(log: log, commands: commands)));
+    await tester.pumpWidget(MaterialApp(
+        supportedLocales: const [Locale('zh')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: BleLogPage(log: log, commands: commands)));
     await tester.tap(find.text('发 GET_DEVICE_INFO'));
     await tester.tap(find.text('发 GET_STATE'));
     expect(commands.calls, ['GET_DEVICE_INFO', 'GET_STATE']);
 
-    await tester.pumpWidget(MaterialApp(home: BleLogPage(log: log)));
+    await tester.pumpWidget(MaterialApp(
+        supportedLocales: const [Locale('zh')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: BleLogPage(log: log)));
     expect(find.text('发 GET_DEVICE_INFO'), findsNothing);
   });
 }

@@ -1,0 +1,3 @@
+"NSBluetoothAlwaysUsageDescription" = "Bluetooth connects to and controls your player.";
+"NSPhotoLibraryUsageDescription" = "Select photos to send to support.";
+"NSCameraUsageDescription" = "Take photos to send to support.";

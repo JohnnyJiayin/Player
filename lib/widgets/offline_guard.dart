@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../l10n/app_language.dart';
 
 /// 设备离线时挡住 [child] 的所有手势，点击时用 SnackBar 提示。
 /// 置灰由 [child] 自己根据 enabled 状态完成。
@@ -29,7 +30,7 @@ class OfflineGuard extends StatelessWidget {
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
-          content: Text(message),
+          content: Text(context.tr(message)),
           duration: const Duration(seconds: 2),
         ),
       );

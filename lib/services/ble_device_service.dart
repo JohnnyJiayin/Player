@@ -7,6 +7,7 @@ import '../ble/ble_protocol_transport.dart';
 import '../ble/ble_uuids.dart';
 import '../models/device.dart';
 import '../models/device_state.dart';
+import '../models/digital_filter.dart';
 import '../models/eq_settings.dart';
 import '../models/gain.dart';
 import '../models/nearby_device.dart';
@@ -48,7 +49,7 @@ import 'device_service.dart';
 ///
 /// **控制（C-02 ~ C-06）**：指令成功后用应答里的值更新状态；2 秒没应答或设备拒绝时
 /// 把设备当前值重新推给界面，再抛 [DeviceCommandException]。设备上的操作和低电量变化（NOTIFY_STATE）随时更新状态。
-/// 例外：切换工作模式（[setWorkMode]）设备会重启，不等应答，以重连后读到的为准。
+/// 例外：切换工作模式（[setWorkMode]）设备会重启，不等应答，先按下发的值显示，再以重连或 10 秒后补读到的为准。
 /// 增益旋钮 L/M/H 发 SET_GAIN（[setGain]），旋钮下方的 LO 开关发 SET_LO_MODE（[setLoMode]）。
 /// 音量在这里换算：界面 0–100 ↔ 硬件 0–64（`volume_scale.dart`）。
 class BleDeviceService implements DeviceService, BleDebugCommands {
@@ -64,6 +65,7 @@ class BleDeviceService implements DeviceService, BleDebugCommands {
     this.retryInterval = const Duration(seconds: 2),
     this.commandTimeout = Protocol.responseTimeout,
     this.connectTimeout = const Duration(seconds: 15),
+    this.workModeConfirmDelay = const Duration(seconds: 10),
     this.noAck = false,
     BleLog? log,
   })  : _central = central,
@@ -101,6 +103,10 @@ class BleDeviceService implements DeviceService, BleDebugCommands {
   /// 指令多久没应答算失败（C-06：2 秒）。
   final Duration commandTimeout;
   final Duration connectTimeout;
+
+  /// 切换工作模式后，蓝牙一直没断开的话，等多久补读一次 GET_STATE 确认（等设备重启完，见 [setWorkMode]）。
+  final Duration workModeConfirmDelay;
+  final Map<String, Timer> _workModeConfirm = {};
 
   /// 免应答模式（临时，`--dart-define=NO_ACK=true`）：现在的样机固件不回应答，联调用。
   ///
@@ -573,7 +579,7 @@ class BleDeviceService implements DeviceService, BleDebugCommands {
   Future<void> debugGetState() => _debugQuery('GET_STATE', (client) async {
         final s = await client.getState();
         return '检验通过：增益 ${s.gain.label}，音量 ${s.volume}，静音 ${s.isMuted}，'
-            '工作模式 ${s.workMode.name}，LO ${s.isLineOut}，低电量 ${s.isLowBattery}';
+            '工作模式 ${s.workMode.name}，LO ${s.isLineOut}，滤波器 ${s.filter.label}，低电量 ${s.isLowBattery}';
       });
 
   Future<void> _debugQuery(String name, Future<String> Function(ProtocolClient client) query) async {
@@ -728,19 +734,42 @@ class BleDeviceService implements DeviceService, BleDebugCommands {
         (state, actual) => state.copyWith(isMuted: actual),
       );
 
-  /// 设备切换工作模式会重启（2026-12-15），所以只发不等应答，界面先不变：
-  /// 设备重启时蓝牙断开 → 显示离线 → 重启完自动重连 → 握手 GET_STATE 读到新的工作模式，界面再变。
-  /// 免应答模式下重连不读 GET_STATE，只能直接按下发的值显示。
+  /// 设备收到切换工作模式的指令就重启，回不了应答（2026-12-15）。所以只发不等应答，
+  /// 发出去界面就按下发的值显示，之后以设备为准：
+  /// - 设备重启时蓝牙断开：显示离线 → 自动重连 → 握手 GET_STATE 读到的工作模式为准
+  /// - 蓝牙一直没断：等 [workModeConfirmDelay]（10 秒，设备重启完）补读一次 GET_STATE；
+  ///   切成功了保持新模式，没切过去退回设备实际的模式；读不到就保持下发的值
+  /// 免应答模式不读 GET_STATE，只按下发的值显示。10 秒内再次切换，重新计时。
   @override
-  Future<void> setWorkMode(WorkMode mode) => _command<WorkMode>(
-        (client) => client.setWorkMode(mode),
-        noAck ? (state, actual) => state.copyWith(workMode: actual) : null,
-      );
+  Future<void> setWorkMode(WorkMode mode) async {
+    final id = _currentId;
+    await _command<WorkMode>(
+      (client) => client.setWorkMode(mode),
+      (state, actual) => state.copyWith(workMode: actual),
+    );
+    if (noAck || id == null || _disposed) return;
+    final client = _entries[id]?.client;
+    _workModeConfirm.remove(id)?.cancel();
+    _workModeConfirm[id] = Timer(workModeConfirmDelay, () {
+      _workModeConfirm.remove(id);
+      // 还是原来那条连接（蓝牙没断）才补读；断开重连过的，新连接握手时已经读过。
+      if (!_disposed && client != null && identical(_entries[id]?.client, client)) {
+        _log('切换工作模式 ${workModeConfirmDelay.inSeconds} 秒后蓝牙没断开，补读一次状态');
+        unawaited(_readState(id));
+      }
+    });
+  }
 
   @override
   Future<void> setEq(EqPoint point) => _command<EqPoint>(
         (client) => client.setEq(point),
         (state, actual) => state.copyWith(eq: () => (state.eq ?? EqSettings.flat).withPoint(actual)),
+      );
+
+  @override
+  Future<void> setFilter(DigitalFilter filter) => _command<DigitalFilter>(
+        (client) => client.setFilter(filter),
+        (state, actual) => state.copyWith(filter: actual),
       );
 
   /// 给当前设备发一条设置指令。改的是发起调用时的那台设备，不受等待期间切换设备的影响。
@@ -806,8 +835,9 @@ class BleDeviceService implements DeviceService, BleDebugCommands {
         ),
         isMuted: status.isMuted,
         workMode: status.workMode,
+        filter: status.filter,
         isLowBattery: status.isLowBattery,
-        // GET_STATE / NOTIFY_STATE 不带 EQ（EQ 是纯 App 调节）：沿用 App 记住的曲线。
+        // GET_STATE / NOTIFY_STATE 里的 EQ 字节目前是占位：沿用 App 记住的曲线。
         eq: previous?.eq ?? EqSettings.flat,
       );
 
@@ -887,6 +917,10 @@ class BleDeviceService implements DeviceService, BleDebugCommands {
     if (_disposed) return;
     _disposed = true;
     _retryTimer?.cancel();
+    for (final t in _workModeConfirm.values) {
+      t.cancel();
+    }
+    _workModeConfirm.clear();
     _stopScan();
     unawaited(_connectionSub.cancel());
     unawaited(_adapterSub.cancel());

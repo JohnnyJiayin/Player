@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../l10n/app_language.dart';
 import '../models/nearby_device.dart';
 import '../services/device_service.dart';
 import '../theme/app_theme.dart';
@@ -47,7 +48,7 @@ class _AddDevicePageState extends State<AddDevicePage> {
     } else {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(message)));
+        ..showSnackBar(SnackBar(content: Text(context.tr(message))));
     }
   }
 
@@ -60,7 +61,7 @@ class _AddDevicePageState extends State<AddDevicePage> {
     final unnamed = vm.unnamedDevices;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('添加设备')),
+      appBar: AppBar(title: Text(context.tr('添加设备'))),
       body: SafeArea(
         child: bluetooth != BluetoothStatus.ready
             ? const NoDeviceEmptyState()
@@ -71,7 +72,7 @@ class _AddDevicePageState extends State<AddDevicePage> {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
                     child: Text(
-                      '请打开播放器并放在手机附近。名称为 FORMS 的是播放器，排在最前面。',
+                      context.tr('请打开播放器并放在手机附近。名称为 FORMS 的是播放器，排在最前面。'),
                       style: textTheme.bodySmall?.copyWith(color: AppColors.textSecondary),
                     ),
                   ),
@@ -84,8 +85,8 @@ class _AddDevicePageState extends State<AddDevicePage> {
                         child: TextButton(
                           onPressed: vm.toggleUnnamed,
                           child: Text(vm.showUnnamed
-                              ? '收起没有名称的设备'
-                              : '显示 ${unnamed.length} 台没有名称的设备'),
+                              ? context.tr('收起没有名称的设备')
+                              : context.tr('显示 {} 台没有名称的设备', unnamed.length)),
                         ),
                       ),
                     ),
@@ -96,8 +97,8 @@ class _AddDevicePageState extends State<AddDevicePage> {
                       padding: const EdgeInsets.fromLTRB(20, 32, 20, 0),
                       child: Text(
                         vm.scanFailed
-                            ? AddDeviceViewModel.scanFailedMessage
-                            : '附近没有找到蓝牙设备，请确认播放器已开机',
+                            ? context.tr(AddDeviceViewModel.scanFailedMessage)
+                            : context.tr('附近没有找到蓝牙设备，请确认播放器已开机'),
                         textAlign: TextAlign.center,
                         style: textTheme.bodyMedium?.copyWith(color: AppColors.textSecondary),
                       ),
@@ -137,13 +138,12 @@ class _ScanStatus extends StatelessWidget {
                 child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.gold),
               ),
               const SizedBox(width: 10),
-              Text('正在搜索附近的蓝牙设备…', style: style),
+              Expanded(child: Text(context.tr('正在搜索附近的蓝牙设备…'), style: style)),
             ] else if (vm.isConnecting)
-              Text('正在连接…', style: style)
+              Text(context.tr('正在连接…'), style: style)
             else ...[
-              Text('搜索完成', style: style),
-              const Spacer(),
-              TextButton(onPressed: vm.scan, child: const Text('重新搜索')),
+              Expanded(child: Text(context.tr('搜索完成'), style: style)),
+              TextButton(onPressed: vm.scan, child: Text(context.tr('重新搜索'))),
             ],
           ],
         ),
@@ -170,26 +170,22 @@ class _NearbyTile extends StatelessWidget {
         player ? Icons.speaker_rounded : Icons.bluetooth_rounded,
         color: player ? AppColors.gold : AppColors.textSecondary,
       ),
-      title: Row(
+      title: Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          Flexible(
-            child: Text(
-              device.hasName ? device.name : '未命名设备',
-              overflow: TextOverflow.ellipsis,
-              style: textTheme.bodyLarge?.copyWith(
-                color: device.hasName ? AppColors.textPrimary : AppColors.textSecondary,
-                fontWeight: player ? FontWeight.w600 : FontWeight.w400,
-              ),
+          Text(
+            device.hasName ? device.name : context.tr('未命名设备'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: textTheme.bodyLarge?.copyWith(
+              color: device.hasName ? AppColors.textPrimary : AppColors.textSecondary,
+              fontWeight: player ? FontWeight.w600 : FontWeight.w400,
             ),
           ),
-          if (player) ...[
-            const SizedBox(width: 8),
-            const _Tag('播放器'),
-          ],
-          if (device.isAdded) ...[
-            const SizedBox(width: 8),
-            const _Tag('已添加'),
-          ],
+          if (player) _Tag(context.tr('播放器')),
+          if (device.isAdded) _Tag(context.tr('已添加')),
         ],
       ),
       subtitle: Padding(

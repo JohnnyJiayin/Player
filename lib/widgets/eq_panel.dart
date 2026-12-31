@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/app_language.dart';
 import '../models/eq_settings.dart';
 import '../theme/app_theme.dart';
 
@@ -79,7 +80,7 @@ class _Header extends StatelessWidget {
           const Spacer(),
           TextButton(
             onPressed: canReset ? onReset : null,
-            child: const Text('重置'),
+            child: Text(context.tr('重置')),
           ),
         ],
       ),

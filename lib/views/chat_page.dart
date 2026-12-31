@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../l10n/app_language.dart';
 import '../models/chat_message.dart';
 import '../services/chat_files.dart';
 import '../services/chat_service.dart';
@@ -52,7 +53,7 @@ class _ChatPageState extends State<ChatPage> {
         Navigator.of(context).pop();
         messenger
           ..hideCurrentSnackBar()
-          ..showSnackBar(const SnackBar(content: Text(ChatPage.userDeletedMessage)));
+          ..showSnackBar(SnackBar(content: Text(messenger.context.tr(ChatPage.userDeletedMessage))));
       });
     }
   }
@@ -66,9 +67,6 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   ChatFiles get _files => context.read<ChatFiles>();
-
-  static String get tooLargeMessage =>
-      '文件不能超过 ${ChatService.maxAttachmentBytes ~/ (1024 * 1024)}MB';
 
   /// U-05：点“+”选相册 / 拍照 / 文件，选好直接发送。
   Future<void> _pickAndSend() async {
@@ -87,13 +85,16 @@ class _ChatPageState extends State<ChatPage> {
         _AttachSource.file => await files.pickFile(),
       };
       if (attachment == null || !mounted) return;
-      if (!_vm.sendAttachment(attachment)) _toast(messenger, tooLargeMessage);
+      if (!_vm.sendAttachment(attachment)) {
+        _toast(messenger, context.tr('文件不能超过 {}MB', ChatService.maxAttachmentBytes ~/ (1024 * 1024)));
+      }
     } on ChatFilesException catch (e) {
-      _toast(messenger, e.message);
+      if (mounted) _toast(messenger, context.tr(e.message));
     }
   }
 
   static void _toast(ScaffoldMessengerState messenger, String text) {
+    if (!messenger.mounted) return;
     messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(text)));
@@ -122,7 +123,7 @@ class _ChatPageState extends State<ChatPage> {
       // 默认 true：键盘弹出时 body 缩小，输入框跟着上移。
       resizeToAvoidBottomInset: true,
       appBar: AppBar(
-        title: Text(widget.title ?? '联系客服'),
+        title: Text(widget.title ?? context.tr('联系客服')),
         actions: [
           if (widget.conversationId == null) ...const [AccountMenuButton(), SizedBox(width: 4)],
         ],
@@ -192,13 +193,13 @@ class _AttachSheet extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          item(Icons.photo_library_outlined, '相册', _AttachSource.gallery),
-          item(Icons.photo_camera_outlined, '拍照', _AttachSource.camera),
-          item(Icons.insert_drive_file_outlined, '文件', _AttachSource.file),
+          item(Icons.photo_library_outlined, context.tr('相册'), _AttachSource.gallery),
+          item(Icons.photo_camera_outlined, context.tr('拍照'), _AttachSource.camera),
+          item(Icons.insert_drive_file_outlined, context.tr('文件'), _AttachSource.file),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
             child: Text(
-              '单个文件不超过 ${ChatService.maxAttachmentBytes ~/ (1024 * 1024)}MB',
+              context.tr('单个文件不超过 {}MB', ChatService.maxAttachmentBytes ~/ (1024 * 1024)),
               style: Theme.of(context)
                   .textTheme
                   .labelSmall

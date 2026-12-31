@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import 'ble/simulated_ble_central.dart';
 import 'feature_flags.dart';
+import 'l10n/app_language.dart';
 import 'protocol/ble_log.dart';
 import 'services/auth_service.dart';
 import 'services/chat_files.dart';
@@ -87,8 +88,8 @@ class BtRemoteApp extends StatelessWidget {
           theme: AppTheme.dark,
           darkTheme: AppTheme.dark,
           themeMode: ThemeMode.dark,
-          locale: const Locale('zh', 'CN'),
-          supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
+          supportedLocales: appLocales,
+          localeListResolutionCallback: resolveAppLocale,
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           home: HomePage(showEq: showEq, bleLog: BleLog.shared),
         ),

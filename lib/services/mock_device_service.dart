@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../models/device.dart';
 import '../models/device_state.dart';
+import '../models/digital_filter.dart';
 import '../models/eq_settings.dart';
 import '../models/gain.dart';
 import '../models/nearby_device.dart';
@@ -239,6 +240,11 @@ class MockDeviceService implements DeviceService {
   @override
   Future<void> setEq(EqPoint point) =>
       _updateState((s) => s.copyWith(eq: () => (s.eq ?? EqSettings.flat).withPoint(point)));
+
+  /// 滤波器和其他控制互相独立：只改滤波器。
+  @override
+  Future<void> setFilter(DigitalFilter filter) =>
+      _updateState((s) => s.copyWith(filter: filter));
 
   /// 模拟设备上切换工作模式（设备发 NOTIFY_STATE）。
   void switchWorkModeOnDevice(WorkMode mode) =>

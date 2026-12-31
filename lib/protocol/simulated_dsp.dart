@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:typed_data';
 
+import '../models/digital_filter.dart';
 import '../models/eq_settings.dart';
 import '../models/gain.dart';
 import '../models/work_mode.dart';
@@ -10,7 +11,7 @@ import 'messages.dart';
 import 'protocol_constants.dart';
 import 'protocol_transport.dart';
 
-/// 按协议（硬件方 2026-12-10 版）行为模拟的设备端（蓝牙模块透传 + DSP），用来在新固件样机到之前开发和测试 App。
+/// 按协议（硬件方 2026-12-17 版）行为模拟的设备端（蓝牙模块透传 + DSP），用来在新固件样机到之前开发和测试 App。
 ///
 /// 它就是一条 [ProtocolTransport]：App 写进来的字节按 DSP 的方式切帧、执行、应答。
 /// 按硬件方 2026-12-04、12-06 的答复：
@@ -23,8 +24,10 @@ import 'protocol_transport.dart';
 /// - 只报是否低电量，没有电量百分比；低电量状态变化时上报 NOTIFY_STATE（[setLowBattery]）。
 /// - 没有序列号（Q7），也没有固件版本号：GET_DEVICE_INFO 回协议版本、型号和当前工作模式（5.1）。
 /// - EQ（5.9）：SET_EQ 每次设一个频点；设备记住 10 个频点的增益（[eq]）。
-///   EQ 是纯 App 调节（2026-12-10）：设备上没有能改 EQ 的东西，GET_STATE / NOTIFY_STATE 不带 EQ。
+///   EQ 是纯 App 调节（2026-12-10）：设备上没有能改 EQ 的东西；
+///   GET_STATE / NOTIFY_STATE 里 EQ 的 2 字节固定填 `00 00`（2026-12-17）。
 ///   不支持 EQ 的固件用 `unsupportedCommands: {Cmd.setEq}` 模拟。
+/// - 数字滤波器（SET_FILTER，5.10）：6 种，切换不影响其他字段。
 /// - 应答的序号填 00（2026-12-10：芯片是多核架构，带不回请求的序号），和上报一样；
 ///   `echoSeq: true` 模拟以后能带回序号的固件。
 /// - 断电保存设置：[disconnect] 之后 [reconnect]，读到的还是原来的状态。
@@ -45,6 +48,7 @@ class SimulatedDsp implements ProtocolTransport {
     this.responseDelay = const Duration(milliseconds: 10),
     EqSettings eq = EqSettings.flat,
     this.echoSeq = false,
+    this.restartsOnWorkMode = true,
   })  : _status = initial,
         _eq = eq,
         reportedProtocolVersion = reportedProtocolVersion ?? protocolVersion,
@@ -65,6 +69,9 @@ class SimulatedDsp implements ProtocolTransport {
 
   /// 应答带回请求的序号（协议原来的规定）。默认 false：和现在的固件一样，应答序号填 00。
   final bool echoSeq;
+
+  /// 切换工作模式后重启、蓝牙断开（默认）。false：切完照常回应答，蓝牙不断（模拟只有 DSP 重启的设备）。
+  final bool restartsOnWorkMode;
 
   int _replySeq(int requestSeq) => echoSeq ? requestSeq : Protocol.notifySeq;
 
@@ -142,14 +149,20 @@ class SimulatedDsp implements ProtocolTransport {
     int? volume,
     bool? muted,
     WorkMode? workMode,
+    DigitalFilter? filter,
   }) {
     if (volume != null) RangeError.checkValueInInterval(volume, 0, Protocol.maxVolume, 'volume');
     _status = _status.copyWith(
-        gain: gain, isLineOut: lineOut, volume: volume, isMuted: muted, workMode: workMode);
+        gain: gain,
+        isLineOut: lineOut,
+        volume: volume,
+        isMuted: muted,
+        workMode: workMode,
+        filter: filter);
     _notify();
   }
 
-  /// 主动上报 NOTIFY_STATE，6 字节（6.1）。
+  /// 主动上报 NOTIFY_STATE，9 字节（6.1）。
   void _notify() => _send(Frame(
       seq: Protocol.notifySeq,
       cmd: Cmd.notifyState,
@@ -278,9 +291,11 @@ class SimulatedDsp implements ProtocolTransport {
         // 只切工作模式，其他状态不动（5.7）；切完设备重启，不回应答，蓝牙断开（2026-12-15）。
         // 设置断电保存，重连后读到的是新的工作模式。
         _status = _status.copyWith(workMode: WorkModeCodec.decode(p[0]));
-        unawaited(disconnect());
-        if (!_restarts.isClosed) _restarts.add(null);
-        return;
+        if (restartsOnWorkMode) {
+          unawaited(disconnect());
+          if (!_restarts.isClosed) _restarts.add(null);
+          return;
+        }
       case Cmd.setLoMode:
         if (p.length != 1 || p[0] > 0x01) {
           _send(reply([outOfRange, ..._currentValues(req.cmd)]));
@@ -299,6 +314,13 @@ class SimulatedDsp implements ProtocolTransport {
         // 只改这一个频点，不影响其他字段（5.9）。
         _eq = _eq.withPoint(point);
         _lastEq = point;
+      case Cmd.setFilter:
+        if (p.length != 1 || p[0] > 0x05) {
+          _send(reply([outOfRange, ..._currentValues(req.cmd)]));
+          return;
+        }
+        // 只切滤波器，其他状态不动（5.10）。
+        _status = _status.copyWith(filter: FilterCodec.decode(p[0]));
     }
     _send(reply([ProtocolStatus.success.code, ..._currentValues(req.cmd)]));
   }
@@ -312,6 +334,7 @@ class SimulatedDsp implements ProtocolTransport {
         Cmd.setWorkMode,
         Cmd.setLoMode,
         Cmd.setEq,
+        Cmd.setFilter,
       }.contains(cmd);
 
   /// 应答里状态码后面的字段（第 5 节）。
@@ -324,6 +347,7 @@ class SimulatedDsp implements ProtocolTransport {
         Cmd.setWorkMode => [WorkModeCodec.encode(_status.workMode)],
         Cmd.setLoMode => [LoModeCodec.encode(_status.isLineOut)],
         Cmd.setEq => EqCodec.encodePoint(_lastEq),
+        Cmd.setFilter => [FilterCodec.encode(_status.filter)],
         _ => const [],
       };
 

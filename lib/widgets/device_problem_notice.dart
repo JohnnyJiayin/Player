@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/app_language.dart';
 import '../models/device.dart';
 import '../theme/app_theme.dart';
 
@@ -39,13 +40,13 @@ class DeviceProblemNotice extends StatelessWidget {
             ),
             const SizedBox(height: 24),
             Text(
-              titleOf(problem),
+              context.tr(titleOf(problem)),
               textAlign: TextAlign.center,
               style: textTheme.titleMedium?.copyWith(color: AppColors.textPrimary),
             ),
             const SizedBox(height: 8),
             Text(
-              '这台播放器的固件比 App 新。请把 App 更新到最新版本后再试。',
+              context.tr('这台播放器的固件比 App 新。请把 App 更新到最新版本后再试。'),
               textAlign: TextAlign.center,
               style: textTheme.bodyMedium?.copyWith(color: AppColors.textSecondary, height: 1.5),
             ),

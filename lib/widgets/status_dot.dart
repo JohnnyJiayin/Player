@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/app_language.dart';
 import '../theme/app_theme.dart';
 
 /// 在线：绿点 + "已连接"；离线：灰点 + "离线"；
@@ -29,7 +30,7 @@ class ConnectionStatus extends StatelessWidget {
         StatusDot(isOnline: isOnline, color: warn == null ? null : AppColors.gold),
         const SizedBox(width: 6),
         Text(
-          warn ?? (isOnline ? onlineText : offlineText),
+          context.tr(warn ?? (isOnline ? onlineText : offlineText)),
           style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: AppColors.textSecondary,
               ),

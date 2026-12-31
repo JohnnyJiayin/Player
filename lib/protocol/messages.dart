@@ -1,11 +1,12 @@
 import 'package:flutter/foundation.dart';
 
+import '../models/digital_filter.dart';
 import '../models/eq_settings.dart';
 import '../models/gain.dart';
 import '../models/work_mode.dart';
 import 'protocol_constants.dart';
 
-/// 各条指令的数据部分（协议第 5、6 节，硬件方 2026-12-10 版）和 App 模型之间的转换。
+/// 各条指令的数据部分（协议第 5、6 节，硬件方 2026-12-17 版）和 App 模型之间的转换。
 ///
 /// 解码失败（长度不对、取值不在定义里）一律抛 [FormatException]。
 
@@ -65,6 +66,35 @@ abstract final class LoModeCodec {
   /// SET_LO_MODE 应答去掉状态码之后：1 字节，切换后的实际模式（5.8）。
   static bool decodeData(List<int> data) {
     _expectLength(data, 1, 'SET_LO_MODE');
+    return decode(data[0]);
+  }
+}
+
+/// 数字滤波器 filter 编码：00–05，按 AK4493S 手册 Table 25 从上到下的顺序（第 5 节）。
+/// 显式映射，不依赖 [DigitalFilter] 的声明顺序。
+abstract final class FilterCodec {
+  static int encode(DigitalFilter filter) => switch (filter) {
+        DigitalFilter.sharpRollOff => 0x00,
+        DigitalFilter.slowRollOff => 0x01,
+        DigitalFilter.shortDelaySharpRollOff => 0x02,
+        DigitalFilter.shortDelaySlowRollOff => 0x03,
+        DigitalFilter.superSlowRollOff => 0x04,
+        DigitalFilter.lowDispersionShortDelay => 0x05,
+      };
+
+  static DigitalFilter decode(int code) => switch (code) {
+        0x00 => DigitalFilter.sharpRollOff,
+        0x01 => DigitalFilter.slowRollOff,
+        0x02 => DigitalFilter.shortDelaySharpRollOff,
+        0x03 => DigitalFilter.shortDelaySlowRollOff,
+        0x04 => DigitalFilter.superSlowRollOff,
+        0x05 => DigitalFilter.lowDispersionShortDelay,
+        _ => throw FormatException('未知的滤波器编码', code),
+      };
+
+  /// SET_FILTER 应答去掉状态码之后：1 字节，切换后的实际滤波器（5.10）。
+  static DigitalFilter decodeData(List<int> data) {
+    _expectLength(data, 1, 'SET_FILTER');
     return decode(data[0]);
   }
 }
@@ -142,9 +172,11 @@ class DeviceInfo {
 
 /// 协议里的设备状态。
 ///
-/// GET_STATE 应答去掉状态码之后（5.2）和 NOTIFY_STATE 上报（6.1）是同样的 6 个字节：
-/// gain、volume、mute、work_mode、lo_mode、low_battery。
-/// 不带 EQ：EQ 是纯 App 调节，由 App 保存（2026-12-10 硬件方确认，GET_STATE 和 NOTIFY_STATE 都去掉了 EQ）。
+/// GET_STATE 应答去掉状态码之后（5.2）和 NOTIFY_STATE 上报（6.1）是同样的 9 个字节：
+/// gain、volume、mute、work_mode、lo_mode、EQ（2 字节）、filter、low_battery。
+///
+/// EQ 的 2 字节只是占位：硬件方先固定填 `00 00`，以后再填实际数据（2026-12-17）。
+/// 按 EQ 编码 `00 00` 是“31Hz -12dB”，不能当真，所以这里不解析也不检验，EQ 曲线仍由 App 保存。
 /// 界面用的是 0–100 的 `DeviceState`，由 Service 用 `volume_scale.dart` 换算，这里不转。
 @immutable
 class DeviceStatus {
@@ -154,12 +186,15 @@ class DeviceStatus {
     required this.isMuted,
     this.workMode = WorkMode.usb,
     this.isLineOut = false,
+    this.filter = DigitalFilter.shortDelaySharpRollOff,
     this.isLowBattery = false,
   });
 
-  /// 数据长度：6 字节（GET_STATE 应答另有 1 字节状态码在前面）。
-  /// 不带 EQ（2026-12-10 硬件方：EQ 是纯 App 调节，GET_STATE 不回 EQ）。
-  static const length = 6;
+  /// 数据长度：9 字节（GET_STATE 应答另有 1 字节状态码在前面）。
+  static const length = 9;
+
+  /// EQ 占位的 2 字节（见类注释）。
+  static const _eqPlaceholder = [0x00, 0x00];
 
   /// 增益 L / M / H。LO 模式下设备填什么还没定（协议第 9 节）。
   final Gain gain;
@@ -172,6 +207,9 @@ class DeviceStatus {
   /// lo_mode = 01。
   final bool isLineOut;
 
+  /// 数字滤波器。
+  final DigitalFilter filter;
+
   /// low_battery = 01。
   final bool isLowBattery;
 
@@ -181,6 +219,7 @@ class DeviceStatus {
     bool? isMuted,
     WorkMode? workMode,
     bool? isLineOut,
+    DigitalFilter? filter,
     bool? isLowBattery,
   }) {
     return DeviceStatus(
@@ -189,6 +228,7 @@ class DeviceStatus {
       isMuted: isMuted ?? this.isMuted,
       workMode: workMode ?? this.workMode,
       isLineOut: isLineOut ?? this.isLineOut,
+      filter: filter ?? this.filter,
       isLowBattery: isLowBattery ?? this.isLowBattery,
     );
   }
@@ -201,7 +241,9 @@ class DeviceStatus {
       isMuted: _flag(data[2], 'mute'),
       workMode: WorkModeCodec.decode(data[3]),
       isLineOut: LoModeCodec.decode(data[4]),
-      isLowBattery: _flag(data[5], 'low_battery'),
+      // data[5]、data[6] 是 EQ 占位，不解析。
+      filter: FilterCodec.decode(data[7]),
+      isLowBattery: _flag(data[8], 'low_battery'),
     );
   }
 
@@ -211,6 +253,8 @@ class DeviceStatus {
         isMuted ? 1 : 0,
         WorkModeCodec.encode(workMode),
         LoModeCodec.encode(isLineOut),
+        ..._eqPlaceholder,
+        FilterCodec.encode(filter),
         isLowBattery ? 1 : 0,
       ];
 
@@ -222,15 +266,16 @@ class DeviceStatus {
       other.isMuted == isMuted &&
       other.workMode == workMode &&
       other.isLineOut == isLineOut &&
+      other.filter == filter &&
       other.isLowBattery == isLowBattery;
 
   @override
   int get hashCode =>
-      Object.hash(gain, volume, isMuted, workMode, isLineOut, isLowBattery);
+      Object.hash(gain, volume, isMuted, workMode, isLineOut, filter, isLowBattery);
 
   @override
   String toString() => 'DeviceStatus(gain: ${gain.label}, level: $volume, muted: $isMuted, '
-      'work: ${workMode.name}, lo: $isLineOut, lowBattery: $isLowBattery)';
+      'work: ${workMode.name}, lo: $isLineOut, filter: ${filter.name}, lowBattery: $isLowBattery)';
 }
 
 // ---------------------------------------------------------------- 5.4 / 5.5

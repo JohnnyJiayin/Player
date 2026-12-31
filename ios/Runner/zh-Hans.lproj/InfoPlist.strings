@@ -1,0 +1,3 @@
+"NSBluetoothAlwaysUsageDescription" = "用于连接并控制您的播放器";
+"NSPhotoLibraryUsageDescription" = "用于在客服聊天中发送图片";
+"NSCameraUsageDescription" = "用于在客服聊天中拍照发送";

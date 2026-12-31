@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../l10n/app_language.dart';
 import '../services/device_service.dart';
 import '../services/system_settings.dart';
 import '../theme/app_theme.dart';
@@ -107,12 +108,12 @@ class ConnectDeviceBanner extends StatelessWidget {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              guide.hint,
+              context.tr(guide.hint),
               style: textTheme.bodyMedium?.copyWith(color: AppColors.textPrimary),
             ),
           ),
           if (action != null)
-            TextButton(onPressed: () => action!.run(context), child: Text(action.label)),
+            TextButton(onPressed: () => action!.run(context), child: Text(context.tr(action.label))),
         ],
       ),
     );
@@ -146,14 +147,14 @@ class NoDeviceEmptyState extends StatelessWidget {
             ),
             const SizedBox(height: 24),
             Text(
-              guide.hint,
+              context.tr(guide.hint),
               textAlign: TextAlign.center,
               style: textTheme.titleMedium?.copyWith(color: AppColors.textPrimary),
             ),
             if (guide.detail case final detail?) ...[
               const SizedBox(height: 8),
               Text(
-                detail,
+                context.tr(detail),
                 textAlign: TextAlign.center,
                 style: textTheme.bodyMedium?.copyWith(color: AppColors.textSecondary),
               ),
@@ -163,7 +164,7 @@ class NoDeviceEmptyState extends StatelessWidget {
               FilledButton.icon(
                 onPressed: () => action.run(context),
                 icon: Icon(action.icon),
-                label: Text(action.label),
+                label: Text(context.tr(action.label)),
               ),
             ],
           ],

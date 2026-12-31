@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../l10n/app_language.dart';
 import '../models/device.dart';
 import '../theme/app_theme.dart';
 import '../viewmodels/device_view_model.dart';
@@ -38,7 +39,7 @@ class DeviceListSheet extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    '我的设备',
+                    context.tr('我的设备'),
                     style: Theme.of(context)
                         .textTheme
                         .titleMedium
@@ -51,7 +52,7 @@ class DeviceListSheet extends StatelessWidget {
                     ..pop()
                     ..push(AddDevicePage.route()),
                   icon: const Icon(Icons.add_rounded, size: 18),
-                  label: const Text(addDeviceLabel),
+                  label: Text(context.tr(addDeviceLabel)),
                 ),
               ],
             ),
@@ -131,10 +132,10 @@ class _DeviceTile extends StatelessWidget {
             const SizedBox(width: 6),
             Text(
               problem != null
-                  ? DeviceProblemNotice.titleOf(problem)
+                  ? context.tr(DeviceProblemNotice.titleOf(problem))
                   : online
-                      ? '在线'
-                      : '离线',
+                      ? context.tr('在线')
+                      : context.tr('离线'),
               style: textTheme.bodySmall?.copyWith(color: AppColors.textSecondary),
             ),
           ],

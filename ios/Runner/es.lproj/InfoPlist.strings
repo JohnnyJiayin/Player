@@ -1,0 +1,3 @@
+"NSBluetoothAlwaysUsageDescription" = "Para conectar y controlar tu reproductor.";
+"NSPhotoLibraryUsageDescription" = "Para enviar fotos a soporte.";
+"NSCameraUsageDescription" = "Para tomar fotos y enviarlas a soporte.";

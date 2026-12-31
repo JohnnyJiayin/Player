@@ -6,8 +6,8 @@ import 'package:flutter/foundation.dart';
 /// 增益编码 00–18 对应 -12 dB–+12 dB，步进 1 dB（见 `protocol/messages.dart` 的 `EqCodec`）。
 /// 协议里没有 EQ 总开关和前级增益。
 ///
-/// 设备只在 GET_STATE / NOTIFY_STATE 里报一组“频点 + 增益”（[EqPoint]），读不到整条曲线，
-/// 所以 App 这边的曲线是“已知的各频点”拼起来的，没读到过的频点按 0 dB 显示。
+/// 从设备读不到 EQ（GET_STATE / NOTIFY_STATE 里的 EQ 字节目前是占位，固定 `00 00`），
+/// 所以曲线由 App 保存，没设过的频点按 0 dB 显示。
 @immutable
 class EqSettings {
   const EqSettings({this.bands = _flatBands});

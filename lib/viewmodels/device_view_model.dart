@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../models/device.dart';
 import '../models/device_state.dart';
+import '../models/digital_filter.dart';
 import '../models/eq_settings.dart';
 import '../models/gain.dart';
 import '../models/work_mode.dart';
@@ -115,6 +116,9 @@ class DeviceViewModel extends ChangeNotifier {
   /// 工作模式（USB / 蓝牙），以设备回传为准（C-08）。
   WorkMode get workMode => _state.workMode;
 
+  /// 数字滤波器，以设备回传为准。
+  DigitalFilter get filter => _state.filter;
+
   /// 当前设备能控制并且报了低电量：设备卡片显示低电量图标（D-03）。恢复正常后消失。
   bool get isLowBattery => canControl && _state.isLowBattery;
 
@@ -155,7 +159,7 @@ class DeviceViewModel extends ChangeNotifier {
   /// App 退到后台：停止查找设备。
   void suspend() => _service.suspend();
 
-  // ---------------------------------------------------------------- 增益 / 静音 / 工作模式
+  // ---------------------------------------------------------------- 增益 / 静音 / 工作模式 / 滤波器
 
   /// 旋钮三档 L / M / H，只在增益模式 下能转（C-02）。
   void setGain(Gain gain) {
@@ -170,10 +174,16 @@ class DeviceViewModel extends ChangeNotifier {
   }
 
   /// 切换工作模式 USB / 蓝牙：下发 SET_WORK_MODE（C-08）。设备切换会重启、不回应答，
-  /// 界面先不变：设备断开显示离线，重连后读到新的工作模式再变。
+  /// 发出去界面就变；之后以设备重连或 10 秒后补读到的工作模式为准（见 BleDeviceService.setWorkMode）。
   void setWorkMode(WorkMode mode) {
     if (!canControl || mode == workMode) return;
     _guard(_service.setWorkMode(mode));
+  }
+
+  /// 切换数字滤波器：下发 SET_FILTER，界面等设备回传后再变。
+  void setFilter(DigitalFilter filter) {
+    if (!canControl || filter == this.filter) return;
+    _guard(_service.setFilter(filter));
   }
 
   /// 用户关掉低电量横幅。这次连接里不会再弹。

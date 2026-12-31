@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/app_language.dart';
 import '../theme/app_theme.dart';
 
 /// 增益旋钮下方的 LO 按钮（PRD C-02）：一个写着“LO”的圆形按钮，按一下开、再按一下关。
@@ -25,7 +26,7 @@ class LoModeSwitch extends StatelessWidget {
     return Semantics(
       button: true,
       toggled: value,
-      label: 'LO 模式',
+      label: context.tr('LO 模式'),
       excludeSemantics: true,
       child: Material(
         type: MaterialType.transparency,

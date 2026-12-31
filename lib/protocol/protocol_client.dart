@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'ble_log.dart';
+import '../models/digital_filter.dart';
 import '../models/eq_settings.dart';
 import '../models/gain.dart';
 import '../models/work_mode.dart';
@@ -48,7 +49,8 @@ class ProtocolStatusException extends ProtocolException {
   final int statusCode;
 
   /// SET_GAIN → [Gain]，SET_VOLUME → int，SET_MUTE → bool，SET_WORK_MODE → [WorkMode]，
-  /// SET_LO_MODE → bool（true = LO 模式），SET_EQ → [EqPoint]，GET_STATE → [DeviceStatus]。
+  /// SET_LO_MODE → bool（true = LO 模式），SET_EQ → [EqPoint]，
+  /// SET_FILTER → [DigitalFilter]，GET_STATE → [DeviceStatus]。
   final Object? current;
 
   @override
@@ -150,8 +152,8 @@ class ProtocolClient {
 
   /// 免应答模式（临时）：现在的样机固件收到指令不回应答，联调时用它确认指令能送到硬件。
   ///
-  /// 打开后设置指令（SET_GAIN / SET_VOLUME / SET_MUTE / SET_WORK_MODE / SET_LO_MODE / SET_EQ）只发不等应答，
-  /// 直接当作按请求的值执行成功；查询指令（GET_*）照常等应答。主动上报照常处理。
+  /// 打开后设置指令（SET_GAIN / SET_VOLUME / SET_MUTE / SET_WORK_MODE / SET_LO_MODE / SET_EQ / SET_FILTER）
+  /// 只发不等应答，直接当作按请求的值执行成功；查询指令（GET_*）照常等应答。主动上报照常处理。
   /// 固件加上应答后不再需要；默认关闭，正式版走正常的应答流程。
   final bool noAck;
 
@@ -181,7 +183,7 @@ class ProtocolClient {
 
   // ---------------------------------------------------------- 第 8 节：建立控制
 
-  /// 按第 8 节的顺序识别设备：GET_DEVICE_INFO → GET_STATE（EQ 在 GET_STATE 里一起带回）。
+  /// 按第 8 节的顺序识别设备：GET_DEVICE_INFO → GET_STATE。
   ///
   /// 设备没有序列号（Q7），本地设备列表用系统设备标识，不在这里读。
   ///
@@ -211,7 +213,7 @@ class ProtocolClient {
   Future<DeviceInfo> getDeviceInfo() =>
       _call(Cmd.getDeviceInfo, const [], DeviceInfo.decode);
 
-  /// GET_STATE（5.2）：增益、音量 0–64、静音、工作模式、LO 模式、低电量。
+  /// GET_STATE（5.2）：增益、音量 0–64、静音、工作模式、LO 模式、滤波器、低电量。
   Future<DeviceStatus> getState() =>
       _call(Cmd.getState, const [], DeviceStatus.decode);
 
@@ -261,6 +263,10 @@ class ProtocolClient {
         (data) => data.isEmpty ? point : EqCodec.decodePoint(data),
         point,
       );
+
+  /// SET_FILTER（5.10）：切换数字滤波器，返回切换后的实际滤波器。不改变其他状态。
+  Future<DigitalFilter> setFilter(DigitalFilter filter) =>
+      _set(Cmd.setFilter, [FilterCodec.encode(filter)], FilterCodec.decodeData, filter);
 
   /// 关闭客户端：未完成的请求以 [ProtocolClosedException] 结束。不会关闭底层通道。
   Future<void> close() async {

@@ -19,6 +19,8 @@ import 'package:bt_remote/widgets/work_mode_switch.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'test_locale.dart';
+
 import 'connect_device_guide_test.dart' show FakeSystemSettings;
 import 'chat/fake_chat_files.dart';
 
@@ -36,6 +38,8 @@ Widget _app({MockDeviceService Function()? device, bool showEq = false}) => BtRe
     );
 
 void main() {
+  setUp(useChineseLocale);
+
   testWidgets('主页显示当前设备和控件', (tester) async {
     await tester.pumpWidget(_app());
 

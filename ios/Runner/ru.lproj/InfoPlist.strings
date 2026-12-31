@@ -1,0 +1,3 @@
+"NSBluetoothAlwaysUsageDescription" = "Для подключения и управления плеером.";
+"NSPhotoLibraryUsageDescription" = "Для отправки фотографий в поддержку.";
+"NSCameraUsageDescription" = "Для съёмки фото для поддержки.";

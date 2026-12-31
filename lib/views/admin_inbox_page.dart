@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../l10n/app_language.dart';
 import '../models/conversation_summary.dart';
 import '../theme/app_theme.dart';
 import '../viewmodels/admin_inbox_view_model.dart';
@@ -60,7 +61,7 @@ class _AdminInboxPageState extends State<AdminInboxPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('客服会话'),
+        title: Text(context.tr('客服会话')),
         actions: const [AccountMenuButton(), SizedBox(width: 4)],
       ),
       body: Column(
@@ -122,7 +123,7 @@ class _EmptyInbox extends StatelessWidget {
             height: constraints.maxHeight,
             child: Center(
               child: Text(
-                '还没有用户发来消息',
+                context.tr('还没有用户发来消息'),
                 style: Theme.of(context)
                     .textTheme
                     .bodyLarge
@@ -178,7 +179,7 @@ class _ConversationTile extends StatelessWidget {
                       ),
                       if (time != null)
                         Text(
-                          formatMessageTime(time),
+                          formatMessageTime(context, time),
                           style: textTheme.bodySmall?.copyWith(color: AppColors.textSecondary),
                         ),
                     ],
