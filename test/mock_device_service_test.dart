@@ -1,3 +1,4 @@
+import 'package:bt_remote/models/digital_filter.dart';
 import 'package:bt_remote/models/gain.dart';
 import 'package:bt_remote/services/device_name_store.dart';
 import 'package:bt_remote/services/mock_device_service.dart';
@@ -74,6 +75,12 @@ void main() {
       expect(service.state.volume, 70);
       await service.setLoMode(false);
       expect(service.state.isLineOut, isFalse);
+    });
+
+    test('切换滤波器只改滤波器', () async {
+      final before = service.state;
+      await service.setFilter(DigitalFilter.lowDispersionShortDelay);
+      expect(service.state, before.copyWith(filter: DigitalFilter.lowDispersionShortDelay));
     });
 
     test('各设备的状态互不影响', () async {

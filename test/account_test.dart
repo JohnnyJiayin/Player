@@ -12,6 +12,8 @@ import 'package:bt_remote/widgets/mute_switch.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'test_locale.dart';
+
 import 'connect_device_guide_test.dart' show FakeSystemSettings;
 import 'chat/fake_chat_files.dart';
 
@@ -55,6 +57,8 @@ Future<void> _openDeletePage(WidgetTester tester) async {
 }
 
 void main() {
+  setUp(useChineseLocale);
+
   testWidgets('L-06 聊天页右上角菜单退出登录：回到控制主页，遥控照常可用', (tester) async {
     await tester.pumpWidget(_app());
     await _openSupport(tester);

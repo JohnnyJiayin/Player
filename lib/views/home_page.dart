@@ -4,12 +4,12 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../l10n/app_language.dart';
 import '../ble/simulated_ble_central.dart';
 import '../feature_flags.dart';
 import '../models/gain.dart';
 import '../protocol/ble_log.dart';
 import '../services/device_service.dart';
-import '../services/system_settings.dart';
 import '../theme/app_theme.dart';
 import '../viewmodels/auth_view_model.dart';
 import '../viewmodels/chat_view_model.dart';
@@ -17,6 +17,7 @@ import '../viewmodels/device_view_model.dart';
 import '../widgets/connect_device_guide.dart';
 import '../widgets/device_card.dart';
 import '../widgets/eq_panel.dart';
+import '../widgets/filter_panel.dart';
 import '../widgets/device_problem_notice.dart';
 import '../widgets/gain_knob.dart';
 import '../widgets/lo_mode_switch.dart';
@@ -42,12 +43,6 @@ class HomePage extends StatelessWidget {
 
   /// 不知道设备有没有 EQ 时 EQ 页的提示。
   static const eqUnsupportedMessage = '当前设备不支持 EQ';
-
-  /// 官网，点主页标题打开。
-  static final websiteUrl = Uri.parse('https://www.audirect.cc');
-
-  /// 浏览器打不开官网时的提示。
-  static const websiteFailedMessage = '打不开网站，请稍后再试';
 
   static const _pagePadding = EdgeInsets.fromLTRB(20, 8, 20, 12);
 
@@ -79,24 +74,33 @@ class HomePage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
-          tooltip: '设备列表',
+          tooltip: context.tr('设备列表'),
           icon: const Icon(Icons.speaker_group_outlined),
           onPressed: () => showDeviceListSheet(context),
         ),
-        // 点标题打开官网。用模拟设备运行时（DEVICE=sim）：长按标题打开模拟器面板。
+        // 点标题打开滤波器面板。用模拟设备运行时（DEVICE=sim）：长按标题打开模拟器面板。
         title: Builder(builder: (context) {
           final simulated = context.read<SimulatedBleCentral?>() != null;
-          return GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => _openWebsite(context),
+          return InkWell(
+            onTap: () => showFilterPanel(context),
             onLongPress: simulated ? () => showSimulatorPanel(context) : null,
-            child: Text(simulated ? 'Audirect · 模拟' : 'Audirect'),
+            borderRadius: BorderRadius.circular(18),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(simulated ? "${context.tr('滤波器')} · SIM" : context.tr('滤波器')),
+                  const Icon(Icons.arrow_drop_down_rounded, color: AppColors.gold),
+                ],
+              ),
+            ),
           );
         }),
         actions: [
           if (bleLog case final log?)
             IconButton(
-              tooltip: 'BLE 日志',
+              tooltip: context.tr('BLE 日志'),
               icon: const Icon(Icons.receipt_long_rounded),
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
@@ -111,7 +115,7 @@ class HomePage extends StatelessWidget {
               ),
             ),
           IconButton(
-            tooltip: '联系客服',
+            tooltip: context.tr('联系客服'),
             icon: Badge(
               isLabelVisible: hasUnread,
               child: const Icon(Icons.chat_bubble_outline_rounded),
@@ -179,7 +183,7 @@ class HomePage extends StatelessWidget {
                   padding: _pagePadding,
                   child: Column(
                     children: [
-                      _PageHint(label: '返回控制', down: false, onTap: toControls),
+                      _PageHint(label: context.tr('返回控制'), down: false, onTap: toControls),
                       const SizedBox(height: 8),
                       Expanded(child: _eq(vm)),
                     ],
@@ -315,15 +319,6 @@ class HomePage extends StatelessWidget {
       ),
     );
   }
-
-  Future<void> _openWebsite(BuildContext context) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final opened = await context.read<SystemSettings>().openUrl(websiteUrl);
-    if (opened) return;
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(const SnackBar(content: Text(websiteFailedMessage)));
-  }
 }
 
 /// 控制页（第 1 页）往上滑翻到 EQ 页（第 2 页），整页吸附。
@@ -393,7 +388,7 @@ class _PageHint extends StatelessWidget {
     );
     return Semantics(
       button: true,
-      label: down ? '翻到 EQ' : '回到控制页',
+      label: down ? context.tr('翻到 EQ') : context.tr('回到控制页'),
       excludeSemantics: true,
       child: InkWell(
         onTap: onTap,
@@ -441,7 +436,7 @@ class _CommandFailureListenerState extends State<_CommandFailureListener> {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message), duration: duration));
+      ..showSnackBar(SnackBar(content: Text(context.tr(message)), duration: duration));
   }
 
   @override
@@ -462,16 +457,16 @@ class _EqUnsupported extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Center(
+    return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.equalizer_rounded, size: 48, color: AppColors.disabled),
-          SizedBox(height: 12),
+          const Icon(Icons.equalizer_rounded, size: 48, color: AppColors.disabled),
+          const SizedBox(height: 12),
           Text(
-            HomePage.eqUnsupportedMessage,
+            context.tr(HomePage.eqUnsupportedMessage),
             textAlign: TextAlign.center,
-            style: TextStyle(color: AppColors.textSecondary, fontSize: 14, height: 1.5),
+            style: const TextStyle(color: AppColors.textSecondary, fontSize: 14, height: 1.5),
           ),
         ],
       ),

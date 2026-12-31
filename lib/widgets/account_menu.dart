@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../l10n/app_language.dart';
 import '../theme/app_theme.dart';
 import '../viewmodels/auth_view_model.dart';
 import '../views/delete_account_page.dart';
@@ -21,7 +22,7 @@ class AccountMenuButton extends StatelessWidget {
     if (user == null) return const SizedBox.shrink();
 
     return PopupMenuButton<_AccountAction>(
-      tooltip: '账号',
+      tooltip: context.tr('账号'),
       icon: const Icon(Icons.more_vert_rounded),
       onSelected: (action) => switch (action) {
         _AccountAction.logout => _confirmLogout(context),
@@ -38,11 +39,11 @@ class AccountMenuButton extends StatelessWidget {
           ),
         ),
         const PopupMenuDivider(),
-        const PopupMenuItem(value: _AccountAction.logout, child: Text('退出登录')),
+        PopupMenuItem(value: _AccountAction.logout, child: Text(context.tr('退出登录'))),
         if (!user.isAdmin)
-          const PopupMenuItem(
+          PopupMenuItem(
             value: _AccountAction.delete,
-            child: Text('注销账号', style: TextStyle(color: AppColors.error)),
+            child: Text(context.tr('注销账号'), style: const TextStyle(color: AppColors.error)),
           ),
       ],
     );
@@ -52,17 +53,17 @@ class AccountMenuButton extends StatelessWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('退出登录？'),
-        content: const Text('退出后仍然可以控制播放器；再次联系客服时需要重新登录。'),
+        title: Text(context.tr('退出登录？')),
+        content: Text(context.tr('退出后仍然可以控制播放器；再次联系客服时需要重新登录。')),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('取消'),
+            child: Text(context.tr('取消')),
           ),
           TextButton(
             key: const Key('account.confirmLogout'),
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('退出登录'),
+            child: Text(context.tr('退出登录')),
           ),
         ],
       ),
@@ -74,11 +75,12 @@ class AccountMenuButton extends StatelessWidget {
     await context.read<AuthViewModel>().logout();
     // L-06：退出后回到控制主页。
     navigator.popUntil((route) => route.isFirst);
+    if (!messenger.mounted) return;
     messenger
       ..hideCurrentSnackBar()
-      ..showSnackBar(const SnackBar(
-        content: Text(loggedOutMessage),
-        duration: Duration(seconds: 2),
+      ..showSnackBar(SnackBar(
+        content: Text(messenger.context.tr(loggedOutMessage)),
+        duration: const Duration(seconds: 2),
       ));
   }
 }

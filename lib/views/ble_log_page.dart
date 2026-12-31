@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/app_language.dart';
 import '../protocol/ble_log.dart';
 import '../theme/app_theme.dart';
 
@@ -20,21 +21,22 @@ class BleLogPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('BLE 日志'),
+        title: Text(context.tr('BLE 日志')),
         actions: [
           IconButton(
-            tooltip: '复制全部',
+            tooltip: context.tr('复制全部'),
             icon: const Icon(Icons.copy_rounded),
             onPressed: () async {
               final messenger = ScaffoldMessenger.of(context);
               await Clipboard.setData(ClipboardData(text: log.export()));
+              if (!messenger.mounted) return;
               messenger
                 ..hideCurrentSnackBar()
-                ..showSnackBar(const SnackBar(content: Text(copiedMessage)));
+                ..showSnackBar(SnackBar(content: Text(messenger.context.tr(copiedMessage))));
             },
           ),
           IconButton(
-            tooltip: '清空',
+            tooltip: context.tr('清空'),
             icon: const Icon(Icons.delete_outline_rounded),
             onPressed: log.clear,
           ),
@@ -50,14 +52,14 @@ class BleLogPage extends StatelessWidget {
                   Expanded(
                     child: FilledButton.tonal(
                       onPressed: c.debugGetDeviceInfo,
-                      child: const _ButtonLabel('发 GET_DEVICE_INFO'),
+                      child: _ButtonLabel('${context.tr("发")} GET_DEVICE_INFO'),
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: FilledButton.tonal(
                       onPressed: c.debugGetState,
-                      child: const _ButtonLabel('发 GET_STATE'),
+                      child: _ButtonLabel('${context.tr("发")} GET_STATE'),
                     ),
                   ),
                 ],
@@ -75,11 +77,11 @@ class BleLogPage extends StatelessWidget {
       builder: (context, _) {
         final entries = log.entries.reversed.toList();
         if (entries.isEmpty) {
-          return const Center(
+          return Center(
             child: Text(
-              emptyMessage,
+              context.tr(emptyMessage),
               textAlign: TextAlign.center,
-              style: TextStyle(color: AppColors.textSecondary, height: 1.6),
+              style: const TextStyle(color: AppColors.textSecondary, height: 1.6),
             ),
           );
         }

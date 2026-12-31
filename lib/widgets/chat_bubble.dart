@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/app_language.dart';
 import '../models/chat_message.dart';
 import '../theme/app_theme.dart';
 import 'chat_attachment_view.dart';
@@ -174,7 +175,7 @@ class _StatusMark extends StatelessWidget {
         );
       case MessageStatus.failed:
         return Tooltip(
-          message: '重新发送',
+          message: context.tr('重新发送'),
           child: InkResponse(
             onTap: onRetry,
             radius: 18,
@@ -202,13 +203,13 @@ class _MetaLine extends StatelessWidget {
           color: AppColors.textSecondary,
           fontWeight: FontWeight.w400,
         );
-    final time = formatMessageTime(message.timestamp);
+    final time = formatMessageTime(context, message.timestamp);
     if (!message.isFromMe) return Text(time, style: style);
 
     final (String status, Color color) = switch (message.status) {
-      MessageStatus.sending => ('发送中', AppColors.textSecondary),
-      MessageStatus.sent => ('已发送', AppColors.textSecondary),
-      MessageStatus.failed => ('发送失败，点击重发', AppColors.error),
+      MessageStatus.sending => (context.tr('发送中'), AppColors.textSecondary),
+      MessageStatus.sent => (context.tr('已发送'), AppColors.textSecondary),
+      MessageStatus.failed => (context.tr('发送失败，点击重发'), AppColors.error),
     };
     return Text.rich(
       TextSpan(
@@ -223,7 +224,7 @@ class _MetaLine extends StatelessWidget {
 }
 
 /// 今天：HH:mm；昨天：昨天 HH:mm；更早：M月d日 HH:mm。
-String formatMessageTime(DateTime time, {DateTime? now}) {
+String formatMessageTime(BuildContext context, DateTime time, {DateTime? now}) {
   final n = now ?? DateTime.now();
   String two(int v) => v.toString().padLeft(2, '0');
   final hm = '${two(time.hour)}:${two(time.minute)}';
@@ -231,7 +232,10 @@ String formatMessageTime(DateTime time, {DateTime? now}) {
   final day = DateTime(time.year, time.month, time.day);
   final diff = today.difference(day).inDays;
   if (diff == 0) return hm;
-  if (diff == 1) return '昨天 $hm';
+  if (diff == 1) return "${context.tr('昨天')} $hm";
+  if (Localizations.localeOf(context).languageCode != 'zh') {
+    return '${MaterialLocalizations.of(context).formatCompactDate(time)} $hm';
+  }
   if (time.year == n.year) return '${time.month}月${time.day}日 $hm';
   return '${time.year}年${time.month}月${time.day}日 $hm';
 }

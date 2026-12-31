@@ -1,3 +1,4 @@
+import 'package:bt_remote/models/digital_filter.dart';
 import 'package:bt_remote/models/eq_settings.dart';
 import 'package:bt_remote/models/gain.dart';
 import 'package:bt_remote/models/work_mode.dart';
@@ -11,17 +12,17 @@ List<int> bytes(String hexString) => [
       for (final s in hexString.split(' ')) int.parse(s, radix: 16),
     ];
 
-/// 协议文档（硬件方 2026-12-10 版）里的示例帧，按第 3 节重新算过 CRC。
+/// 协议文档（硬件方 2026-12-17 版）里的示例帧，按第 3 节重新算过 CRC。
 ///
-/// 文档里有几帧还没跟着这一版更新（5.1 应答的 CRC、5.2 的 CRC、6.1 的长度、5.4 应答的序号和长度），
-/// 这里用的是按协议算出来的正确字节，差异见 `docs/protocol-eq.md`。5.9 SET_EQ 文档里没有示例，是自己算的。
+/// 文档里有几帧还没跟着这一版更新（5.1 应答的 CRC、5.2 的 CRC、6.1 的长度和多出来的状态码、5.4 应答的序号和长度），
+/// 这里用的是按协议算出来的正确字节，差异见 `docs/protocol-eq.md`。5.9 SET_EQ、5.10 SET_FILTER 文档里没有示例，是自己算的。
 const docVectors = <String, String>{
   '3.2 SET_VOLUME 60 请求': 'A5 5A 01 05 11 01 3C 44 AA 55',
   '3.2 SET_VOLUME 应答': 'A5 5A 01 05 91 02 00 3C E6 AA 55',
   '5.1 GET_DEVICE_INFO 请求': 'A5 5A 01 01 01 00 68 AA 55',
   '5.1 GET_DEVICE_INFO 应答': 'A5 5A 01 01 81 04 00 01 01 00 F8 AA 55',
   '5.2 GET_STATE 请求': 'A5 5A 01 02 03 00 FF AA 55',
-  '5.2 GET_STATE 应答': 'A5 5A 01 02 83 07 00 01 32 00 00 00 00 B2 AA 55',
+  '5.2 GET_STATE 应答': 'A5 5A 01 02 83 0A 00 01 32 00 00 00 01 0B 00 00 5D AA 55',
   '5.4 SET_GAIN H 请求': 'A5 5A 01 06 10 01 02 AF AA 55',
   '5.4 SET_GAIN 应答': 'A5 5A 01 06 90 02 00 02 EC AA 55',
   '5.7 SET_WORK_MODE 蓝牙 请求': 'A5 5A 01 07 13 01 01 0D AA 55',
@@ -30,14 +31,17 @@ const docVectors = <String, String>{
   '5.8 SET_LO_MODE 应答': 'A5 5A 01 08 94 02 00 01 EF AA 55',
   '5.9 SET_EQ 31Hz +6dB 请求': 'A5 5A 01 09 15 02 00 12 D3 AA 55',
   '5.9 SET_EQ 应答': 'A5 5A 01 09 95 03 00 00 12 B5 AA 55',
-  '6.1 NOTIFY_STATE': 'A5 5A 01 00 40 06 01 28 00 00 00 00 2C AA 55',
-  '6.1 NOTIFY_STATE 低电量': 'A5 5A 01 00 40 06 01 28 00 00 00 01 2B AA 55',
+  '5.10 SET_FILTER 02 请求': 'A5 5A 01 0A 16 01 02 3A AA 55',
+  '5.10 SET_FILTER 应答': 'A5 5A 01 0A 96 02 00 02 0E AA 55',
+  '6.1 NOTIFY_STATE': 'A5 5A 01 00 40 09 01 32 00 00 00 01 0B 00 00 9C AA 55',
+  '6.1 NOTIFY_STATE EQ 占位、滤波器 05、低电量': 'A5 5A 01 00 40 09 01 32 00 00 00 00 00 05 01 20 AA 55',
   // 现在的固件应答序号填 00（2026-12-10，芯片带不回序号）。
   '序号 00 GET_DEVICE_INFO 应答': 'A5 5A 01 00 81 04 00 01 01 00 27 AA 55',
-  '序号 00 GET_STATE 应答': 'A5 5A 01 00 83 07 00 01 32 00 00 00 00 62 AA 55',
+  '序号 00 GET_STATE 应答': 'A5 5A 01 00 83 0A 00 01 32 00 00 00 00 00 00 00 88 AA 55',
   '序号 00 SET_VOLUME 60 应答': 'A5 5A 01 00 91 02 00 3C 0B AA 55',
   '序号 00 SET_LO_MODE 应答': 'A5 5A 01 00 94 02 00 01 F6 AA 55',
   '序号 00 SET_EQ 应答': 'A5 5A 01 00 95 03 00 00 12 D3 AA 55',
+  '序号 00 SET_FILTER 应答': 'A5 5A 01 00 96 02 00 02 D3 AA 55',
 };
 
 void main() {
@@ -103,10 +107,10 @@ void main() {
       expect(() => DeviceInfo.decode([0x01, 0x01, 0x02]), throwsFormatException);
     });
 
-    test('5.2 应答 7 字节（状态码 + 6）：M 档、音量 50、未静音、USB、增益模式、电量正常；不带 EQ', () {
+    test('5.2 应答 10 字节（状态码 + 9）：M 档、音量 50、未静音、USB、增益模式、滤波器 00、电量正常', () {
       final f = Frame.decode(bytes(docVectors['5.2 GET_STATE 应答']!));
       expect(f.cmd, Cmd.responseOf(Cmd.getState));
-      expect(f.payload, hasLength(7));
+      expect(f.payload, hasLength(10));
       expect(f.payload.first, 0x00);
       expect(
         DeviceStatus.decode(f.payload.sublist(1)),
@@ -116,6 +120,7 @@ void main() {
           isMuted: false,
           workMode: WorkMode.usb,
           isLineOut: false,
+          filter: DigitalFilter.sharpRollOff,
           isLowBattery: false,
         ),
       );
@@ -160,22 +165,43 @@ void main() {
       expect(EqCodec.decodePoint(f.payload.sublist(1)), const EqPoint(0, 6));
     });
 
-    test('6.1 上报 6 字节：M 档、音量 40、未静音、USB、增益模式、电量正常', () {
-      final f = Frame.decode(bytes(docVectors['6.1 NOTIFY_STATE']!));
-      expect(f.isNotify, isTrue);
-      expect(f.payload, hasLength(6));
-      final n = DeviceNotification.decode(f.cmd, f.payload) as StateChanged;
-      expect(n.status, const DeviceStatus(gain: Gain.mid, volume: 40, isMuted: false));
+    test('5.10 SET_FILTER：切到 02 的请求和应答', () {
+      expect(Cmd.setFilter, 0x16);
+      final req = Frame(
+          seq: 0x0A,
+          cmd: Cmd.setFilter,
+          payload: [FilterCodec.encode(DigitalFilter.shortDelaySharpRollOff)]);
+      expect(hex(req.encode()), docVectors['5.10 SET_FILTER 02 请求']);
+      final f = Frame.decode(bytes(docVectors['5.10 SET_FILTER 应答']!));
+      expect(f.cmd, 0x96);
+      expect(f.payload.first, 0x00);
+      expect(FilterCodec.decodeData(f.payload.sublist(1)), DigitalFilter.shortDelaySharpRollOff);
     });
 
-    test('6.1 上报：低电量时最后一个字节是 01', () {
-      final f = Frame.decode(bytes(docVectors['6.1 NOTIFY_STATE 低电量']!));
+    test('6.1 上报 9 字节：M 档、音量 50、未静音、USB、增益模式、滤波器 00、电量正常', () {
+      final f = Frame.decode(bytes(docVectors['6.1 NOTIFY_STATE']!));
+      expect(f.isNotify, isTrue);
+      expect(f.payload, hasLength(9));
+      final n = DeviceNotification.decode(f.cmd, f.payload) as StateChanged;
+      expect(
+          n.status,
+          const DeviceStatus(
+              gain: Gain.mid, volume: 50, isMuted: false, filter: DigitalFilter.sharpRollOff));
+    });
+
+    test('6.1 上报：EQ 占位 00 00，倒数第二个字节是滤波器，低电量时最后一个字节是 01', () {
+      final f = Frame.decode(bytes(docVectors['6.1 NOTIFY_STATE EQ 占位、滤波器 05、低电量']!));
       final n = DeviceNotification.decode(f.cmd, f.payload) as StateChanged;
       expect(n.status,
-          const DeviceStatus(gain: Gain.mid, volume: 40, isMuted: false, isLowBattery: true));
+          const DeviceStatus(
+              gain: Gain.mid,
+              volume: 50,
+              isMuted: false,
+              filter: DigitalFilter.lowDispersionShortDelay,
+              isLowBattery: true));
       // 编码回去和文档字节一致
       final again = Frame(seq: 0, cmd: Cmd.notifyState, payload: n.status.encode());
-      expect(hex(again.encode()), docVectors['6.1 NOTIFY_STATE 低电量']);
+      expect(hex(again.encode()), docVectors['6.1 NOTIFY_STATE EQ 占位、滤波器 05、低电量']);
     });
   });
 
@@ -289,53 +315,83 @@ void main() {
       expect(() => LoModeCodec.decode(2), throwsFormatException);
     });
 
+    test('滤波器编码 00–05 按芯片手册 Table 25 的顺序，没有 06', () {
+      const table = [
+        DigitalFilter.sharpRollOff,
+        DigitalFilter.slowRollOff,
+        DigitalFilter.shortDelaySharpRollOff,
+        DigitalFilter.shortDelaySlowRollOff,
+        DigitalFilter.superSlowRollOff,
+        DigitalFilter.lowDispersionShortDelay,
+      ];
+      expect(table.toSet(), DigitalFilter.values.toSet());
+      for (var code = 0; code < table.length; code++) {
+        expect(FilterCodec.decode(code), table[code]);
+        expect(FilterCodec.encode(table[code]), code);
+      }
+      expect(() => FilterCodec.decode(6), throwsFormatException);
+      expect(() => FilterCodec.decodeData([]), throwsFormatException);
+      expect(() => FilterCodec.decodeData([0, 0]), throwsFormatException);
+    });
+
     test('音量 0–64：00 和 40（64）都合法，41（65）报错', () {
-      expect(DeviceStatus.decode([0, 0x00, 0, 0, 0, 0]).volume, 0);
-      expect(DeviceStatus.decode([0, 0x40, 0, 0, 0, 0]).volume, 64);
-      expect(() => DeviceStatus.decode([0, 0x41, 0, 0, 0, 0]), throwsFormatException);
+      expect(DeviceStatus.decode([0, 0x00, 0, 0, 0, 0, 0, 0, 0]).volume, 0);
+      expect(DeviceStatus.decode([0, 0x40, 0, 0, 0, 0, 0, 0, 0]).volume, 64);
+      expect(() => DeviceStatus.decode([0, 0x41, 0, 0, 0, 0, 0, 0, 0]), throwsFormatException);
       expect(VolumeCodec.decode([0x40]), 64);
       expect(() => VolumeCodec.decode([0x41]), throwsFormatException);
     });
 
-    test('DeviceStatus 按 gain、volume、mute、work_mode、lo_mode、low_battery 编码，再解码不变', () {
+    test('DeviceStatus 按 gain、volume、mute、work_mode、lo_mode、EQ 占位、filter、low_battery 编码，再解码不变', () {
       const s = DeviceStatus(
         gain: Gain.high,
         volume: 16,
         isMuted: true,
         workMode: WorkMode.bluetooth,
         isLineOut: true,
+        filter: DigitalFilter.superSlowRollOff,
         isLowBattery: true,
       );
-      expect(s.encode(), [0x02, 0x10, 0x01, 0x01, 0x01, 0x01]);
+      expect(s.encode(), [0x02, 0x10, 0x01, 0x01, 0x01, 0x00, 0x00, 0x04, 0x01]);
       expect(DeviceStatus.decode(s.encode()), s);
     });
 
+    test('状态里的 EQ 字节是占位：填什么都不影响解码结果（2026-12-17 硬件方）', () {
+      final zero = DeviceStatus.decode([1, 8, 0, 0, 0, 0x00, 0x00, 3, 0]);
+      expect(DeviceStatus.decode([1, 8, 0, 0, 0, 0x01, 0x0C, 3, 0]), zero);
+      expect(DeviceStatus.decode([1, 8, 0, 0, 0, 0xFF, 0xFF, 3, 0]), zero);
+    });
+
     test('越界取值和长度不对报 FormatException', () {
-      expect(() => DeviceStatus.decode([0, 8, 2, 0, 0, 0]), throwsFormatException);
-      expect(() => DeviceStatus.decode([3, 8, 0, 0, 0, 0]), throwsFormatException,
+      expect(() => DeviceStatus.decode([0, 8, 2, 0, 0, 0, 0, 0, 0]), throwsFormatException);
+      expect(() => DeviceStatus.decode([3, 8, 0, 0, 0, 0, 0, 0, 0]), throwsFormatException,
           reason: 'gain 没有 03');
-      expect(() => DeviceStatus.decode([0, 8, 0, 2, 0, 0]), throwsFormatException);
-      expect(() => DeviceStatus.decode([0, 8, 0, 0, 2, 0]), throwsFormatException);
-      expect(() => DeviceStatus.decode([0, 8, 0, 0, 0, 2]), throwsFormatException);
-      // 旧的 3、4 字节格式、带 EQ 的 8 字节草案都不接受
+      expect(() => DeviceStatus.decode([0, 8, 0, 2, 0, 0, 0, 0, 0]), throwsFormatException);
+      expect(() => DeviceStatus.decode([0, 8, 0, 0, 2, 0, 0, 0, 0]), throwsFormatException);
+      expect(() => DeviceStatus.decode([0, 8, 0, 0, 0, 0, 0, 6, 0]), throwsFormatException,
+          reason: '滤波器只有 00–05');
+      expect(() => DeviceStatus.decode([0, 8, 0, 0, 0, 0, 0, 0, 2]), throwsFormatException);
+      // 旧的 3、4、6 字节格式、带 EQ 的 8 字节草案都不接受
       expect(() => DeviceStatus.decode([0, 8, 0]), throwsFormatException);
+      expect(() => DeviceStatus.decode([0, 8, 0, 0, 0, 0]), throwsFormatException);
       expect(() => DeviceStatus.decode([0, 8, 0, 0]), throwsFormatException);
       expect(() => DeviceStatus.decode([0, 8, 0, 0, 0, 0, 0x0C, 0]), throwsFormatException);
-      expect(() => DeviceStatus.decode([0, 8, 0, 0, 0, 0, 0]), throwsFormatException);
+      expect(() => DeviceStatus.decode([0, 8, 0, 0, 0, 0, 0, 0, 0, 0]), throwsFormatException);
       expect(() => GainCodec.decodeData([0x02, 0x08]), throwsFormatException);
       expect(() => WorkModeCodec.decodeData([]), throwsFormatException);
       expect(() => LoModeCodec.decodeData([0x01, 0x00]), throwsFormatException);
       expect(() => MuteCodec.decode([0x02]), throwsFormatException);
     });
 
-    test('预留指令码 02、04–0F、16–3F、41–7F 当作未知：不是上报，名称按十六进制显示', () {
+    test('预留指令码 02、04–0F、17–3F、41–7F 当作未知：不是上报，名称按十六进制显示', () {
       expect(Cmd.isNotify(0x41), isFalse);
       expect(DeviceNotification.decode(0x41, [0x01]), isNull);
       expect(Cmd.name(0x02), '0x02');
       expect(Cmd.name(0x04), '0x04');
-      expect(Cmd.name(0x16), '0x16');
+      expect(Cmd.name(0x17), '0x17');
       expect(Cmd.name(0x41), '0x41');
       expect(Cmd.name(0x15), 'SET_EQ');
+      expect(Cmd.name(0x16), 'SET_FILTER');
       expect(Cmd.name(0x13), 'SET_WORK_MODE');
       expect(Cmd.name(0x94), 'SET_LO_MODE_ACK');
     });

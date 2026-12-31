@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import '../l10n/app_language.dart';
 
 /// 聊天里的图片点开后的大图（U-05）：黑底，双指缩放、拖动，点左上角关闭。
 class ImageViewerPage extends StatelessWidget {
@@ -17,7 +18,7 @@ class ImageViewerPage extends StatelessWidget {
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
         leading: IconButton(
-          tooltip: '关闭',
+          tooltip: context.tr('关闭'),
           icon: const Icon(Icons.close_rounded),
           onPressed: () => Navigator.of(context).pop(),
         ),

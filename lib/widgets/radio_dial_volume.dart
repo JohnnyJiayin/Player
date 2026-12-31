@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/app_language.dart';
 import '../theme/app_theme.dart';
 
 /// "滚筒刻度"样式的音量选择器，0–100。
@@ -159,7 +160,7 @@ class _RadioDialVolumeState extends State<RadioDialVolume>
   Widget build(BuildContext context) {
     final w = widget;
     return Semantics(
-      label: '音量',
+      label: context.tr('音量'),
       value: '${w.value}',
       enabled: w.enabled,
       slider: true,

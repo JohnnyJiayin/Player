@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/app_language.dart';
 import '../models/device.dart';
 import '../theme/app_theme.dart';
 import 'device_problem_notice.dart';
@@ -47,7 +48,7 @@ class DeviceCard extends StatelessWidget {
             const SizedBox(width: 14),
             Expanded(
               child: Text(
-                d?.name ?? '未选择设备',
+                d?.name ?? context.tr('未选择设备'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: textTheme.titleMedium?.copyWith(

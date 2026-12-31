@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:bt_remote/models/device.dart';
 import 'package:bt_remote/models/device_state.dart';
+import 'package:bt_remote/models/digital_filter.dart';
 import 'package:bt_remote/models/eq_settings.dart';
 import 'package:bt_remote/models/gain.dart';
 import 'package:bt_remote/models/nearby_device.dart';
@@ -23,6 +24,7 @@ class _RecordingDeviceService implements DeviceService {
   final loModeCalls = <bool>[];
   final workModeCalls = <WorkMode>[];
   final eqCalls = <EqPoint>[];
+  final filterCalls = <DigitalFilter>[];
   final _state = StreamController<DeviceState>.broadcast();
   final _devices = StreamController<List<Device>>.broadcast();
   final _current = StreamController<Device?>.broadcast();
@@ -109,6 +111,9 @@ class _RecordingDeviceService implements DeviceService {
   Future<void> setEq(EqPoint point) async => eqCalls.add(point);
 
   @override
+  Future<void> setFilter(DigitalFilter filter) async => filterCalls.add(filter);
+
+  @override
   void dispose() {
     _state.close();
     _devices.close();
@@ -117,6 +122,29 @@ class _RecordingDeviceService implements DeviceService {
 }
 
 void main() {
+  test('切换滤波器：下发后等设备回传才变；选当前的不发；离线不发', () async {
+    final service = _RecordingDeviceService();
+    final vm = DeviceViewModel(service);
+    final initial = vm.filter;
+
+    vm.setFilter(initial);
+    expect(service.filterCalls, isEmpty, reason: '和当前的一样，不发');
+
+    vm.setFilter(DigitalFilter.superSlowRollOff);
+    expect(service.filterCalls, [DigitalFilter.superSlowRollOff]);
+    expect(vm.filter, initial, reason: '以设备回传为准');
+    service.push(service.state.copyWith(filter: DigitalFilter.superSlowRollOff));
+    await pumpEventQueue();
+    expect(vm.filter, DigitalFilter.superSlowRollOff);
+
+    service.setOnline(false);
+    await pumpEventQueue();
+    vm.setFilter(DigitalFilter.slowRollOff);
+    expect(service.filterCalls, hasLength(1), reason: '离线时不下发');
+    vm.dispose();
+    service.dispose();
+  });
+
   testWidgets('拖动音量：硬件音量变了才发，每 100ms 最多一次，松手时最终值变了再发',
       (tester) async {
     final service = _RecordingDeviceService();

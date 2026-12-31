@@ -9,6 +9,8 @@ import 'package:bt_remote/views/login_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../test_locale.dart';
+
 import '../connect_device_guide_test.dart' show FakeSystemSettings;
 import 'fake_chat_files.dart';
 
@@ -45,6 +47,8 @@ List<String> _namesInOrder(WidgetTester tester) {
 }
 
 void main() {
+  setUp(useChineseLocale);
+
   testWidgets('L-08 管理员登录后进会话列表，普通用户进自己的会话', (tester) async {
     await tester.pumpWidget(_app());
     await _openSupport(tester);

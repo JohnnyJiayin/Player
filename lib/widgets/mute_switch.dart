@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/app_language.dart';
 import '../theme/app_theme.dart';
 
 /// 静音切换：两个图标组成的分段按钮——喇叭（有声）/ 带斜线的喇叭（静音）。
@@ -31,14 +32,14 @@ class MuteSwitch extends StatelessWidget {
         children: [
           _Segment(
             icon: Icons.volume_up_rounded,
-            semanticLabel: '有声',
+            semanticLabel: context.tr('有声'),
             selected: !value,
             onTap: enabled && value ? () => onChanged(false) : null,
           ),
           const SizedBox(width: 2),
           _Segment(
             icon: Icons.volume_off_rounded,
-            semanticLabel: '静音',
+            semanticLabel: context.tr('静音'),
             selected: value,
             onTap: enabled && !value ? () => onChanged(true) : null,
           ),

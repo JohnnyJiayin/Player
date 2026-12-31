@@ -5,6 +5,7 @@ import 'package:bt_remote/ble/ble_central.dart';
 import 'package:bt_remote/ble/simulated_ble_central.dart';
 import 'package:bt_remote/models/device.dart';
 import 'package:bt_remote/models/device_state.dart';
+import 'package:bt_remote/models/digital_filter.dart';
 import 'package:bt_remote/models/eq_settings.dart';
 import 'package:bt_remote/models/gain.dart';
 import 'package:bt_remote/models/work_mode.dart';
@@ -25,6 +26,7 @@ const b = 'C0:49:EF:00:00:02';
 const commandTimeout = Duration(milliseconds: 150);
 const scanTimeout = Duration(milliseconds: 120);
 const retryInterval = Duration(milliseconds: 30);
+const workModeConfirmDelay = Duration(milliseconds: 200);
 
 /// 等到 [condition] 成立；一直不成立就失败。
 Future<void> until(bool Function() condition, {String? reason}) async {
@@ -60,6 +62,7 @@ void main() {
       nearbyScanTimeout: nearbyScanTimeout,
       retryInterval: retryInterval,
       commandTimeout: commandTimeout,
+      workModeConfirmDelay: workModeConfirmDelay,
       noAck: noAck,
       log: log,
     );
@@ -722,7 +725,7 @@ void main() {
       final watch = Stopwatch()..start();
       await service.setWorkMode(WorkMode.bluetooth);
       expect(watch.elapsed, lessThan(commandTimeout), reason: '不等应答');
-      expect(service.state.workMode, WorkMode.usb, reason: '界面等重连后读到的再变');
+      expect(service.state.workMode, WorkMode.bluetooth, reason: '发出去界面就变');
       expect(dspOf(a).received.last.cmd, Cmd.setWorkMode);
       expect(dspOf(a).received.last.payload, [0x01]);
 
@@ -734,6 +737,41 @@ void main() {
       await until(() => service.currentDevice?.canControl ?? false, reason: '重启完应自动重连');
       expect(service.state, before.copyWith(workMode: WorkMode.bluetooth));
       expect(dspOf(a).received.last.cmd, Cmd.getState);
+    });
+
+    test('C-08 切换工作模式后蓝牙没断开：界面马上变，等 workModeConfirmDelay 后补读一次确认', () async {
+      await boot([forms(a, dsp: SimulatedDsp(restartsOnWorkMode: false))]);
+      await until(() => service.currentDevice?.canControl ?? false);
+      final sent = dspOf(a).received.length;
+
+      await service.setWorkMode(WorkMode.bluetooth);
+      expect(service.state.workMode, WorkMode.bluetooth, reason: '发出去界面就变');
+      await Future<void>.delayed(workModeConfirmDelay ~/ 2);
+      expect(dspOf(a).received.skip(sent).map((f) => f.cmd), [Cmd.setWorkMode],
+          reason: '等待时间没到，不补读');
+
+      await until(() => dspOf(a).received.skip(sent).any((f) => f.cmd == Cmd.getState),
+          reason: '等待时间到了应补读状态');
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(service.state.workMode, WorkMode.bluetooth);
+      expect(service.currentDevice!.isOnline, isTrue);
+    });
+
+    test('C-08 切换工作模式设备没执行、蓝牙也没断：补读后界面退回设备实际的模式', () async {
+      await boot([forms(a, dsp: SimulatedDsp(restartsOnWorkMode: false))]);
+      await until(() => service.currentDevice?.canControl ?? false);
+
+      dspOf(a).injectStatus(ProtocolStatus.outOfRange);
+      await service.setWorkMode(WorkMode.bluetooth);
+      expect(service.state.workMode, WorkMode.bluetooth, reason: '不等应答，先按下发的值显示');
+      await until(() => service.state.workMode == WorkMode.usb, reason: '补读到设备还是 USB');
+      expect(dspOf(a).status.workMode, WorkMode.usb);
+    });
+
+    test('切换工作模式的默认等待时间是 10 秒', () {
+      final s = BleDeviceService(central: central);
+      addTearDown(s.dispose);
+      expect(s.workModeConfirmDelay, const Duration(seconds: 10));
     });
 
     test('连上时从 GET_STATE 读到工作模式、LO 模式和低电量', () async {
@@ -840,6 +878,45 @@ void main() {
     });
   });
 
+  group('滤波器（协议 5.10）', () {
+    test('连上时从 GET_STATE 读到；SET_FILTER 只改滤波器，以应答为准', () async {
+      await boot([
+        forms(a,
+            dsp: SimulatedDsp(
+                initial: const DeviceStatus(
+                    gain: Gain.mid,
+                    volume: 32,
+                    isMuted: false,
+                    filter: DigitalFilter.lowDispersionShortDelay))),
+      ]);
+      await until(() => service.state.filter == DigitalFilter.lowDispersionShortDelay);
+
+      final before = service.state;
+      await service.setFilter(DigitalFilter.slowRollOff);
+      expect(dspOf(a).received.last.cmd, Cmd.setFilter);
+      expect(dspOf(a).received.last.payload, [0x01]);
+      expect(service.state, before.copyWith(filter: DigitalFilter.slowRollOff));
+    });
+
+    test('设备上报（NOTIFY_STATE）带了新的滤波器：状态跟着变', () async {
+      await boot([forms(a)]);
+      await until(() => service.currentDevice?.canControl ?? false);
+      dspOf(a).pressButtons(filter: DigitalFilter.superSlowRollOff);
+      await until(() => service.state.filter == DigitalFilter.superSlowRollOff);
+      expect(service.state.volume, 50, reason: '其他状态不变');
+    });
+
+    test('设备拒绝：用应答里的当前值恢复，抛 DeviceCommandException', () async {
+      await boot([forms(a)]);
+      await until(() => service.currentDevice?.canControl ?? false);
+      final before = service.state.filter;
+      dspOf(a).injectStatus(ProtocolStatus.outOfRange);
+      await expectLater(service.setFilter(DigitalFilter.slowRollOff),
+          throwsA(isA<DeviceCommandException>()));
+      expect(service.state.filter, before);
+    });
+  });
+
   group('C-06 指令失败', () {
     test('2 秒（测试里缩短）没应答：把当前值重新推给界面，抛 DeviceCommandException', () async {
       await boot([forms(a)]);
@@ -893,6 +970,8 @@ void main() {
     await expectLater(service.setMuted(true), throwsA(isA<DeviceOfflineException>()));
     await expectLater(service.setGain(Gain.low), throwsA(isA<DeviceOfflineException>()));
     await expectLater(service.setLoMode(true), throwsA(isA<DeviceOfflineException>()));
+    await expectLater(
+        service.setFilter(DigitalFilter.slowRollOff), throwsA(isA<DeviceOfflineException>()));
   });
 
   test('D-10 本地名称保存在本机，重启后还在', () async {

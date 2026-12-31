@@ -5,7 +5,9 @@ import 'package:bt_remote/app.dart';
 import 'package:bt_remote/ble/ble_central.dart';
 import 'package:bt_remote/ble/simulated_ble_central.dart';
 import 'package:bt_remote/models/gain.dart';
+import 'package:bt_remote/models/work_mode.dart';
 import 'package:bt_remote/protocol/messages.dart';
+import 'package:bt_remote/protocol/protocol_constants.dart';
 import 'package:bt_remote/protocol/simulated_dsp.dart';
 import 'package:bt_remote/services/ble_device_service.dart';
 import 'package:bt_remote/services/device_history_store.dart';
@@ -20,6 +22,8 @@ import 'package:bt_remote/widgets/radio_dial_volume.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'test_locale.dart';
+
 import 'connect_device_guide_test.dart' show FakeSystemSettings;
 import 'chat/fake_chat_files.dart';
 
@@ -27,6 +31,8 @@ const a = 'C0:49:EF:00:00:01';
 const b = 'C0:49:EF:00:00:02';
 
 void main() {
+  setUp(useChineseLocale);
+
   late SimulatedBleCentral central;
   late FakeSystemSettings settings;
 
@@ -78,6 +84,29 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('BT05'), findsNothing);
     expect(find.text('在线'), findsOneWidget);
+  });
+
+  testWidgets('C-04：USB 模式 + LO 模式下也能静音、取消静音', (tester) async {
+    central.add(SimulatedPeripheral(
+        id: a,
+        dsp: SimulatedDsp(
+            initial: const DeviceStatus(
+                gain: Gain.mid, volume: 32, isMuted: false, workMode: WorkMode.usb, isLineOut: true))));
+    await launch(tester);
+    expect(muted(tester), isFalse);
+
+    await tester.tap(find.byIcon(Icons.volume_off_rounded));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(dsp(a).received.last.cmd, Cmd.setMute);
+    expect(dsp(a).status.isMuted, isTrue);
+    expect(muted(tester), isTrue);
+
+    await tester.tap(find.byIcon(Icons.volume_up_rounded));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(dsp(a).status.isMuted, isFalse);
+    expect(muted(tester), isFalse);
+    expect(dsp(a).status.isLineOut, isTrue, reason: '静音不改变 LO 模式');
+    await tester.pump(const Duration(milliseconds: 400));
   });
 
   testWidgets('C-04：点静音 → 设备执行 → 界面显示 MUTE；设备上再按一次静音键，界面跟着恢复',

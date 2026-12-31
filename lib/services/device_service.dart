@@ -1,5 +1,6 @@
 import '../models/device.dart';
 import '../models/device_state.dart';
+import '../models/digital_filter.dart';
 import '../models/eq_settings.dart';
 import '../models/gain.dart';
 import '../models/nearby_device.dart';
@@ -148,6 +149,9 @@ abstract class DeviceService {
   /// 设置 EQ 的一个频点（协议 SET_EQ，5.9）。不改变其他状态。
   /// 设备不支持 EQ（[DeviceState.eq] 为 null）时由界面拦住，不调用。
   Future<void> setEq(EqPoint point);
+
+  /// 切换数字滤波器（协议 SET_FILTER，5.10）。不改变其他状态。
+  Future<void> setFilter(DigitalFilter filter);
 
   /// 设置设备的本地名称（PRD D-10），只保存在本机；离线设备也可以改。
   /// [localName] 为 null 或空白时清除本地名称，恢复显示蓝牙名称。

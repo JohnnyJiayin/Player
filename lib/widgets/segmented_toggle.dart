@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/app_language.dart';
 import '../theme/app_theme.dart';
 
 /// 分段按钮里的一段。
@@ -83,7 +84,7 @@ class _Segment extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
-      label: segment.semanticLabel,
+      label: context.tr(segment.semanticLabel),
       excludeSemantics: true,
       child: Material(
         type: MaterialType.transparency,
@@ -108,7 +109,7 @@ class _Segment extends StatelessWidget {
                   const SizedBox(width: 6),
                 ],
                 Text(
-                  segment.label,
+                  context.tr(segment.label),
                   style: Theme.of(context).textTheme.labelMedium?.copyWith(
                         color: color,
                         letterSpacing: 1,

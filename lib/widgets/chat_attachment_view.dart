@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../l10n/app_language.dart';
 import '../models/chat_message.dart';
 import '../services/chat_files.dart';
 import '../theme/app_theme.dart';
@@ -87,14 +88,14 @@ class _ChatImageAttachmentState extends State<ChatImageAttachment> {
         if (snapshot.hasError) {
           content = InkWell(
             onTap: _retry,
-            child: const Center(
+            child: Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.broken_image_outlined, color: AppColors.textSecondary),
-                  SizedBox(height: 4),
-                  Text('加载失败，点击重试',
-                      style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+                  const Icon(Icons.broken_image_outlined, color: AppColors.textSecondary),
+                  const SizedBox(height: 4),
+                  Text(context.tr('加载失败，点击重试'),
+                      style: const TextStyle(color: AppColors.textSecondary, fontSize: 12)),
                 ],
               ),
             ),
@@ -132,7 +133,7 @@ class _ChatImageAttachmentState extends State<ChatImageAttachment> {
         }
 
         return Semantics(
-          label: '图片',
+          label: context.tr('图片'),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(14),
             child: Container(
@@ -213,9 +214,10 @@ class _ChatFileAttachmentState extends State<ChatFileAttachment> {
   }
 
   static void _toast(ScaffoldMessengerState messenger, String text) {
+    if (!messenger.mounted) return;
     messenger
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(text)));
+      ..showSnackBar(SnackBar(content: Text(messenger.context.tr(text))));
   }
 
   @override
@@ -231,7 +233,7 @@ class _ChatFileAttachmentState extends State<ChatFileAttachment> {
 
     return Semantics(
       button: canOpen,
-      label: '文件 ${a.filename}',
+      label: "${context.tr('文件')} ${a.filename}",
       child: InkWell(
         onTap: canOpen && !uploading ? _openFile : null,
         borderRadius: BorderRadius.circular(14),

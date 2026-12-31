@@ -10,6 +10,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'test_locale.dart';
+
 import 'connect_device_guide_test.dart' show FakeSystemSettings;
 import 'chat/fake_chat_files.dart';
 
@@ -37,6 +39,8 @@ Future<void> _fillForm(WidgetTester tester, {String phone = '13800000000', Strin
 }
 
 void main() {
+  setUp(useChineseLocale);
+
   testWidgets('未登录：主页不显示红点，点聊天图标进登录页', (tester) async {
     await tester.pumpWidget(_app());
     expect(_badgeVisible(tester), isFalse, reason: '未登录时不显示红点');

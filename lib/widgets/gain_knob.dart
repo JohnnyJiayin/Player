@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/app_language.dart';
 import '../theme/app_theme.dart';
 
 /// 旋钮的配色。默认取自 [AppColors]（香槟金），复用到别处时可以整体替换。
@@ -339,7 +340,7 @@ class _GainKnobState extends State<GainKnob>
     final canDecrease = enabled && selected > 0;
 
     return Semantics(
-      label: widget.semanticLabel,
+      label: context.tr(widget.semanticLabel),
       value: widget.labels[selected],
       // 声明了 increase/decrease 动作，就必须同时给出对应的值。
       increasedValue: canIncrease ? widget.labels[selected + 1] : null,

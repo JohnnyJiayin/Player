@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/app_language.dart';
 import '../theme/app_theme.dart';
 
 /// 主页顶部的低电量横幅（PRD D-03）：“设备电量低，请及时充电”，可以关掉。
@@ -28,12 +29,12 @@ class LowBatteryBanner extends StatelessWidget {
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                message,
+                context.tr(message),
                 style: textTheme.bodyMedium?.copyWith(color: AppColors.textPrimary),
               ),
             ),
             IconButton(
-              tooltip: '关闭',
+              tooltip: context.tr('关闭'),
               icon: const Icon(Icons.close_rounded, size: 18),
               color: AppColors.textSecondary,
               onPressed: onClose,
@@ -51,13 +52,13 @@ class LowBatteryIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Tooltip(
-      message: '电量低',
+    return Tooltip(
+      message: context.tr('电量低'),
       child: Icon(
         Icons.battery_alert_rounded,
         size: 20,
         color: AppColors.error,
-        semanticLabel: '电量低',
+        semanticLabel: context.tr('电量低'),
       ),
     );
   }
